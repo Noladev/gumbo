@@ -29,6 +29,8 @@ for the engine and platform rules, [docs/ROADMAP.md](docs/ROADMAP.md) for what's
 
 - **Engine-neutral.** No primitive assumes Claude Code or Antigravity. Engine differences live in
   adapters (`internal/hook` for hook dialects, `internal/engine` for headless runs).
+- **Spec-format-neutral.** Primitives take a spec as a file and never parse its structure, so a
+  project can use Roux's format, its own, or none. Roux is one producer of specs, not a dependency.
 - **Subscriptions only.** Every model call goes through `internal/engine`, which strips API keys and
   refuses non-subscription logins. Never call a model API directly.
 - **Every platform.** Code must work on macOS, Linux and Windows. Use `filepath`, never hardcoded

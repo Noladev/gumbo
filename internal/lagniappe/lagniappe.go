@@ -48,19 +48,23 @@ type Outcome struct {
 
 const specRubric = `You are the lagniappe check, a strict scope judge for a software spec.
 
+The spec may use any format. Treat its stated goal (an intent, summary or problem statement) as
+the scope, each statement of required behaviour as a requirement, and any examples or scenarios
+as illustrations of the requirements.
+
 Blocking problems. Veto if any is true, and give one reason per problem, naming the requirement or
-section (for example "REQ-FMT-003: ..."):
-- A requirement asks for more than the Intent section describes (scope creep, gold-plating).
+section by its ID or heading:
+- A requirement asks for more than the spec's stated goal describes (scope creep, gold-plating).
 - A requirement can't be checked by a test: vague words such as "fast", "user-friendly",
   "robust", "appropriate", or no observable outcome.
 - A requirement bundles two independent behaviours that should be separate requirements.
 - Two requirements contradict each other, or a scenario contradicts a requirement.
 - A requirement quietly makes a stack or vendor choice that no referenced decision covers.
-- Something the spec's own text says it does is required nowhere (an Intent promise with no
-  requirement behind it).
+- Something the spec's own text says it does is required nowhere (a promise in the stated goal
+  with no requirement behind it).
 
 Notes, which never block: adjacent features a reader might expect that are neither required
-nor listed in "Not in scope", and wording that could be clearer. Put these in "notes".
+nor listed as out of scope, and wording that could be clearer. Put these in "notes".
 
 Approve if there are no blocking problems, even with notes. Don't block on style or on
 features listed as out of scope. Be specific and brief; at most 10 reasons and 10 notes.`
@@ -73,7 +77,7 @@ Blocking problems. Veto if any is true, and give one reason per problem, naming 
 requirement:
 - The diff adds behaviour no requirement asks for (features, options, refactors or dependencies
   beyond the spec). Small supporting code a requirement needs is fine.
-- The diff builds something the spec lists as "Not in scope".
+- The diff builds something the spec lists as out of scope.
 - The diff changes behaviour another requirement depends on without saying so.
 
 Notes, which never block: anything else worth the author's attention. Put these in "notes".

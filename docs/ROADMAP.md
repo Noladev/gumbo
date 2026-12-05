@@ -77,13 +77,18 @@ approved both specs. **Open:** diff review on a real change; verdicts on PRs.
 - Read remaining budget from both engines (`agy usage`; Claude Code statusline `rate_limits`).
 - Summarize run records: runs, verdicts, budget share per outcome.
 - Guard: refuse to start a run when the window is below a threshold the user sets.
+- **Cost per spec:** wall time and usage share per run, grouped by the spec file each run worked
+  from. For agents these, not human hours, are what limit the work, so teams tune their spec size
+  limits against what their agents actually finish in one run and one allowance window (see
+  [Roux's sizing notes](https://github.com/Noladev/firstroux/blob/main/docs/SIZING.md)).
 
 **Done when:** we can answer "what did last week's spec work cost us in quota, per engine?"
 
 ## M4. The line (dispatcher v0)
 
-- Approved issue → fresh worktree → bounded author run (either engine) → `roux check` + project
-  checks → lagniappe → PR with evidence (spec link, checks, verdict, run record).
+- Approved issue → fresh worktree → author run bounded by wall time and usage (either engine) →
+  the project's own checks (for example `roux check`) → lagniappe → PR with evidence (spec link,
+  checks, verdict, run record). The dispatcher takes the spec as a file in any format.
 - Human-triggered only. Retry cap of 1, CI round cap of 2.
 
 **Done when:** a small approved issue in one of our repos becomes a reviewable PR without us
