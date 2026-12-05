@@ -109,3 +109,27 @@ func TestWriteAndCheck(t *testing.T) {
 		t.Fatalf("Write should repair drift: %v", drift)
 	}
 }
+
+func TestBuildWithoutGuardsShipsNoHooks(t *testing.T) {
+	dir := writeSource(t, goodSkill)
+	raw, _ := os.ReadFile(filepath.Join(dir, "plugin.json"))
+	noGuards := strings.Replace(string(raw), `"guards": [{"name": "no-verify", "event": "PreToolUse", "timeout": 10}]`, `"guards": []`, 1)
+	if err := os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(noGuards), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	files, err := Build(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{".claude-plugin/hooks.json", "hooks.json"} {
+		if _, ok := files[p]; ok {
+			t.Errorf("guardless plugin still emits %s", p)
+		}
+	}
+	if strings.Contains(string(files[".claude-plugin/plugin.json"]), `"hooks"`) {
+		t.Errorf("guardless Claude manifest names hooks: %s", files[".claude-plugin/plugin.json"])
+	}
+	if strings.Contains(string(files["README.md"]), "gumbo") && strings.Contains(string(files["README.md"]), "PATH") {
+		t.Errorf("guardless README mentions the hook binary:\n%s", files["README.md"])
+	}
+}
