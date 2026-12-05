@@ -96,6 +96,20 @@ were tested on a real install; the rest are from vendor docs.
 
 ## What we verified so far
 
+**Both hosts, same plugin (2026-12-05).** One generated plugin folder: the `gumbo-hello` skill
+answers, allowed shell commands run, and the `no-verify` guard blocks `git commit --no-verify` with
+Gumbo's reason, in Claude Code 2.1.337 (`--plugin-dir`) and Antigravity CLI 1.5.24.
+
+**Requirements this turned up for the dispatcher:**
+
+- **Scrub the host's environment before starting an engine.** Run from inside a Claude Code
+  session, a child `claude` inherits the host's variables (`ANTHROPIC_BASE_URL`,
+  `CLAUDE_CODE_SIMPLE`, `CLAUDECODE`, host auth-refresh and session variables) and behaves like a
+  child of the host instead of a normal CLI. Adapters start engines with those removed.
+- **Subscription logins expire and eventually can't be renewed.** `describe` must detect this and
+  say "login expired: run `claude auth login`" before a run, not fail mid-run. Unattended runs use
+  `claude setup-token` (`CLAUDE_CODE_OAUTH_TOKEN`), which lasts a year.
+
 **Antigravity hook decisions (CLI 1.5.24, 2026-12-05).** A `PreToolUse` hook must answer, and the
 answers don't mean what you'd guess:
 

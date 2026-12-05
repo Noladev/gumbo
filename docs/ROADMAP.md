@@ -25,8 +25,9 @@ Antigravity from one source.
 
 **Status (2026-12-05):** built. `gumbo pack` generates one plugin folder that passes both
 `claude plugin validate` and `agy plugin validate --strict`. The `gumbo-hello` skill and the
-`no-verify` guard are verified live in Antigravity (blocks `--no-verify`, leaves allowed commands
-alone). **Open:** the same live run in Claude Code, and a full plugin install in both hosts.
+`no-verify` guard are verified live in **both** Claude Code 2.1.337 and Antigravity 1.5.24: the
+skill answers, allowed commands still run, and `--no-verify` is blocked with Gumbo's reason.
+**Open:** a full `plugin install` in both hosts (the live runs used `--plugin-dir` and workspace files).
 
 ## M1. Make the roux (spec work, for real)
 
