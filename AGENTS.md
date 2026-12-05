@@ -11,11 +11,14 @@ for the engine and platform rules, [docs/ROADMAP.md](docs/ROADMAP.md) for what's
 - Vet: `go vet ./...`
 - Regenerate plugin files: `go run ./cmd/gumbo pack`
 - Check generated files are current: `go run ./cmd/gumbo pack --check` (CI fails if not)
+- Which engines are ready: `go run ./cmd/gumbo engines`
+- Scope-judge a spec with the other family: `go run ./cmd/gumbo lagniappe --engine antigravity --spec <file>`
+  (run records go to `.gumbo/runs/`, which is git-ignored: they hold usage numbers)
 
 ## Layout
 
 - `cmd/gumbo/`: the `gumbo` CLI.
-- `internal/`: packages behind the CLI (`hook`, `pack`, `record`).
+- `internal/`: packages behind the CLI (`engine`, `hook`, `lagniappe`, `pack`, `record`).
 - `plugin/`: **the one source** for the Gumbo plugin (manifest, skills, hook definitions).
 - `plugins/gumbo/`: **generated** plugin for Claude Code and Antigravity. Never edit by hand; edit
   `plugin/` and run `pack`.
@@ -25,7 +28,9 @@ for the engine and platform rules, [docs/ROADMAP.md](docs/ROADMAP.md) for what's
 ## Rules
 
 - **Engine-neutral.** No primitive assumes Claude Code or Antigravity. Engine differences live in
-  adapters (`internal/hook` for hook dialects).
+  adapters (`internal/hook` for hook dialects, `internal/engine` for headless runs).
+- **Subscriptions only.** Every model call goes through `internal/engine`, which strips API keys and
+  refuses non-subscription logins. Never call a model API directly.
 - **Every platform.** Code must work on macOS, Linux and Windows. Use `filepath`, never hardcoded
   separators; no shell-specific syntax in generated hook commands.
 - **Standard library first.** Add a dependency only when it removes real complexity, and say why in

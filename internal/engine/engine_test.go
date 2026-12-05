@@ -1,0 +1,141 @@
+package engine
+
+import (
+	"errors"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestCleanEnvRemovesKeysAndHostVariables(t *testing.T) {
+	in := []string{
+		"PATH=/bin", "HOME=/h",
+		"ANTHROPIC_API_KEY=sk-x", "ANTHROPIC_BASE_URL=http://host", "anthropic_api_key=lower",
+		"CLAUDECODE=1", "CLAUDE_CODE_SIMPLE=1", "CLAUDE_CODE_SDK_HAS_HOST_AUTH_REFRESH=1", "CLAUDE_PID=9",
+		"GEMINI_API_KEY=g", "OPENAI_API_KEY=o",
+		"CLAUDE_CODE_OAUTH_TOKEN=keep-me", "CLAUDE_CONFIG_DIR=/c",
+	}
+	got := strings.Join(CleanEnv(in), " ")
+	for _, want := range []string{"PATH=/bin", "HOME=/h", "CLAUDE_CODE_OAUTH_TOKEN=keep-me", "CLAUDE_CONFIG_DIR=/c"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("CleanEnv dropped %s: %s", want, got)
+		}
+	}
+	for _, gone := range []string{"sk-x", "http://host", "lower", "CLAUDECODE", "CLAUDE_CODE_SIMPLE", "HOST_AUTH", "CLAUDE_PID", "GEMINI", "OPENAI"} {
+		if strings.Contains(got, gone) {
+			t.Errorf("CleanEnv kept %s: %s", gone, got)
+		}
+	}
+}
+
+// Trimmed from a real `claude -p --output-format json --json-schema ...` run (2.1.337).
+const claudeOK = `{"type":"result","subtype":"success","is_error":false,"num_turns":2,
+"result":"{\"decision\":\"approve\",\"reasons\":[\"ok\"]}",
+"structured_output":{"decision":"approve","reasons":["ok"]},
+"permission_denials":[],
+"usage":{"input_tokens":2,"cache_creation_input_tokens":300,"cache_read_input_tokens":10,"output_tokens":100},
+"modelUsage":{"claude-opus-5-5":{"inputTokens":2}}}`
+
+func TestParseClaude(t *testing.T) {
+	r, err := parseClaude([]byte(claudeOK))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(r.Structured) != `{"decision":"approve","reasons":["ok"]}` || r.Turns != 2 || r.InputTokens != 312 ||
+		r.OutputTokens != 100 || r.Model != "claude-opus-5-5" || len(r.Denied) != 0 {
+		t.Fatalf("got %+v", r)
+	}
+
+	denied := strings.Replace(claudeOK, `"permission_denials":[]`, `"permission_denials":[{"tool_name":"Bash"},{"tool_name":"Bash"}]`, 1)
+	r, _ = parseClaude([]byte(denied))
+	if len(r.Denied) != 1 || r.Denied[0] != "Bash" {
+		t.Fatalf("denials: %v", r.Denied)
+	}
+
+	failed := strings.Replace(claudeOK, `"is_error":false`, `"is_error":true`, 1)
+	if _, err := parseClaude([]byte(failed)); err == nil {
+		t.Fatal("an is_error result parsed as success")
+	}
+	if _, err := parseClaude([]byte("not json")); err == nil {
+		t.Fatal("garbage parsed as success")
+	}
+}
+
+// Trimmed from a real `agy -p --output-format json` run (1.5.25) that was denied a command.
+const agyDenied = `{"conversation_id":"x","status":"SUCCESS","response":"","num_turns":1,
+"usage":{"input_tokens":1000,"output_tokens":300,"thinking_tokens":200},
+"denied_actions":[{"action":"command","display_name":"Bash"}]}`
+
+func TestParseAgy(t *testing.T) {
+	r, err := parseAgy([]byte(agyDenied))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Denied) != 1 || r.Denied[0] != "command" || r.OutputTokens != 500 {
+		t.Fatalf("got %+v", r)
+	}
+	ok := `{"status":"SUCCESS","response":"{\"decision\":\"veto\"}\n","structured_output":{"decision":"veto"},"num_turns":1}`
+	r, err = parseAgy([]byte(ok))
+	if err != nil || string(r.Structured) != `{"decision":"veto"}` || r.Text != `{"decision":"veto"}` {
+		t.Fatalf("got %+v, %v", r, err)
+	}
+	if _, err := parseAgy([]byte(`{"status":"ERROR","response":"boom"}`)); err == nil {
+		t.Fatal("an ERROR status parsed as success")
+	}
+}
+
+func TestParseClaudeAuth(t *testing.T) {
+	now := time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)
+	cases := []struct {
+		json, problem string
+		sub           bool
+	}{
+		{`{"loggedIn":true,"authMethod":"claude.ai","loginExpiresAt":"2027-01-03T15:55:47.758Z"}`, "", true},
+		{`{"loggedIn":true,"authMethod":"claude.ai","loginExpiresAt":"2026-11-01T00:00:00Z"}`, "login expired", true},
+		{`{"loggedIn":true,"authMethod":"apiKey"}`, "subscriptions only", false},
+		{`{"loggedIn":false}`, "not logged in", false},
+		{`garbage`, "claude auth login", false},
+	}
+	for _, c := range cases {
+		info := parseClaudeAuth([]byte(c.json), now)
+		if c.problem == "" && info.Problem != "" || !strings.Contains(info.Problem, c.problem) || info.Subscription != c.sub {
+			t.Errorf("%s: got %+v", c.json, info)
+		}
+	}
+}
+
+func TestArgs(t *testing.T) {
+	c := (&Claude{}).args(Request{Prompt: "p", Mode: Edit, AllowCommands: []string{"roux check"}, Schema: []byte(`{}`)})
+	got := strings.Join(c, " ")
+	if !strings.Contains(got, "Bash(roux check)") || !strings.Contains(got, "--json-schema {}") || strings.Contains(got, "--disallowedTools") {
+		t.Errorf("claude edit args: %s", got)
+	}
+	c = (&Claude{}).args(Request{Prompt: "p"})
+	if got := strings.Join(c, " "); !strings.Contains(got, "--disallowedTools Bash,Write") || strings.Contains(got, "Write,Edit --") {
+		t.Errorf("claude read-only args: %s", got)
+	}
+
+	a := (&Antigravity{}).args(Request{Prompt: "p", Mode: Edit, AllowCommands: []string{"roux check"}})
+	got = strings.Join(a, " ")
+	if !strings.Contains(got, "--mode accept-edits") || !strings.Contains(got, `"allow":["command(roux check)"]`) || !strings.Contains(got, "--print-timeout 15m0s") {
+		t.Errorf("agy edit args: %s", got)
+	}
+	a = (&Antigravity{}).args(Request{Prompt: "p"})
+	if got := strings.Join(a, " "); !strings.Contains(got, "--mode plan") || strings.Contains(got, "--settings") {
+		t.Errorf("agy read-only args: %s", got)
+	}
+}
+
+func TestGet(t *testing.T) {
+	for _, id := range []string{"claude-code", "claude", "antigravity", "agy"} {
+		if _, err := Get(id); err != nil {
+			t.Errorf("Get(%q): %v", id, err)
+		}
+	}
+	if _, err := Get("nope"); err == nil {
+		t.Error("Get(nope) succeeded")
+	}
+	if !errors.Is(errors.Join(ErrDenied), ErrDenied) {
+		t.Error("ErrDenied doesn't unwrap")
+	}
+}

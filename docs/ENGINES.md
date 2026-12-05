@@ -110,6 +110,24 @@ Gumbo's reason, in Claude Code 2.1.337 (`--plugin-dir`) and Antigravity CLI 1.5.
   say "login expired: run `claude auth login`" before a run, not fail mid-run. Unattended runs use
   `claude setup-token` (`CLAUDE_CODE_OAUTH_TOKEN`), which lasts a year.
 
+**The engine adapter (Claude Code 2.1.337, Antigravity CLI 1.5.25, 2026-12-05).** `internal/engine`
+runs both headless behind one contract, and `gumbo engines` reports what's ready.
+
+- **Structured answers:** with `--json-schema`, both CLIs put the parsed answer in a
+  `structured_output` field of their JSON output. The adapter reads that, never prose.
+- **Subscription check:** `claude auth status` reports `authMethod` and `loginExpiresAt`. The adapter
+  refuses to run Claude Code unless the method is `claude.ai`, and reports an expired login before
+  a run. It also starts every engine with all `ANTHROPIC_*`, `CLAUDE*` and model API-key variables
+  removed, keeping only `CLAUDE_CODE_OAUTH_TOKEN` and `CLAUDE_CONFIG_DIR`.
+- **Antigravity allow rules match exact command lines.** In `--settings`, `command(roux check)`
+  allows exactly `roux check`; `command(Get-ChildItem)`, `command(Get-ChildItem*)` and
+  `command(Get-ChildItem *)` didn't match `Get-ChildItem -Force`. So skills that run commands in
+  headless Antigravity must name exact command lines, and the project's AGENTS.md should tell the
+  agent to use file tools for reading.
+- **A denial ends Antigravity's turn but still reports `SUCCESS`**, with `denied_actions` listing
+  what was refused. The adapter turns any denial into an error. Claude Code reports denials in
+  `permission_denials` and keeps going.
+
 **Antigravity hook decisions (CLI 1.5.24, 2026-12-05).** A `PreToolUse` hook must answer, and the
 answers don't mean what you'd guess:
 

@@ -45,6 +45,14 @@ The first thing we actually use.
 they pass `roux check`. First targets: specs for one of our own (private) projects; those specs
 live in that project's repo, and only the tooling and lessons land here.
 
+**Status (2026-12-05):** mostly built. `roux check` (with `--trace`) and `roux packet` work; Roux's
+format is two Roux specs (40 requirements, every one named by a test), checked in firstroux's CI.
+The **roux-specify** and **roux-decide** skills ship as one plugin, packed by `gumbo pack`, valid in
+both hosts. Both Claude Code and Antigravity used **roux-decide** headless to write a decision
+that passes `roux check`, and the first real decision for a private project is scored and
+awaiting its owner's ruling. **Open:** `roux check` as a hook; a real spec written with
+**roux-specify**; conventions referenced by ID.
+
 ## M2. Taste it (lagniappe v0)
 
 Cross-family review, applied first to specs, then to code.
@@ -55,6 +63,14 @@ Cross-family review, applied first to specs, then to code.
 - Schema-validated verdicts; an invalid or missing verdict is a veto. Every review writes a run record.
 
 **Done when:** every spec PR in firstroux and gumbo carries a lagniappe verdict.
+
+**Status (2026-12-05):** v0 built: `gumbo lagniappe --engine ID --spec FILE [--diff FILE | --base REF]`,
+on the engine adapter (`gumbo engines`). Antigravity judged Roux's Claude-written format spec
+across three rounds: round one found ten real problems (bundled requirements, an Intent that
+didn't cover a feature, undefined header fields), which split the spec in two under its own size
+cap. Round two showed that letting "an adjacent feature isn't listed" block made approval
+unreachable, so verdicts now carry blocking **reasons** and non-blocking **notes**. Round three
+approved both specs. **Open:** diff review on a real change; verdicts on PRs.
 
 ## M3. Count the cups (quota ledger v0)
 

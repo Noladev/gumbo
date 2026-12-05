@@ -1,0 +1,196 @@
+// Package lagniappe is Gumbo's scope judge. Lagniappe is the little something extra a
+// Louisiana shop throws in; in software, the extra is where risk hides. The judge reads a spec
+// (and optionally a diff) with a model from a different family than the one that wrote it, and
+// vetoes anything beyond what was asked or anything a test couldn't check.
+//
+// It fails closed: an engine error, a denied action, or an answer that isn't a valid verdict
+// is a veto, never a pass.
+package lagniappe
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Noladev/gumbo/internal/engine"
+	"github.com/Noladev/gumbo/internal/record"
+)
+
+// Schema is the verdict every judge must return. Reasons are blocking problems; notes are
+// suggestions that never block, so a judge can be thorough without making approval unreachable.
+const Schema = `{"type":"object","additionalProperties":false,"required":["decision","reasons","notes"],"properties":{` +
+	`"decision":{"enum":["approve","veto"]},` +
+	`"reasons":{"type":"array","maxItems":10,"items":{"type":"string"}},` +
+	`"notes":{"type":"array","maxItems":10,"items":{"type":"string"}}}}`
+
+// Input is what to judge.
+type Input struct {
+	SpecPath string // shown to the judge and recorded
+	Spec     string // the spec's text
+	Diff     string // optional: judge this change against the spec
+	Dir      string // the workspace the judge may read
+	Model    string
+	Timeout  time.Duration
+}
+
+// Outcome is the judgement plus the run record that documents it.
+type Outcome struct {
+	Approved bool
+	Reasons  []string // blocking problems
+	Notes    []string // non-blocking suggestions
+	Record   *record.Record
+}
+
+const specRubric = `You are the lagniappe check, a strict scope judge for a software spec.
+
+Blocking problems. Veto if any is true, and give one reason per problem, naming the requirement or
+section (for example "REQ-FMT-003: ..."):
+- A requirement asks for more than the Intent section describes (scope creep, gold-plating).
+- A requirement can't be checked by a test: vague words such as "fast", "user-friendly",
+  "robust", "appropriate", or no observable outcome.
+- A requirement bundles two independent behaviours that should be separate requirements.
+- Two requirements contradict each other, or a scenario contradicts a requirement.
+- A requirement quietly makes a stack or vendor choice that no referenced decision covers.
+- Something the spec's own text says it does is required nowhere (an Intent promise with no
+  requirement behind it).
+
+Notes, which never block: adjacent features a reader might expect that are neither required
+nor listed in "Not in scope", and wording that could be clearer. Put these in "notes".
+
+Approve if there are no blocking problems, even with notes. Don't block on style or on
+features listed as out of scope. Be specific and brief; at most 10 reasons and 10 notes.`
+
+const diffRubric = `You are the lagniappe check, a strict scope judge for a code change.
+
+The spec below is what was asked for. The diff is what was built.
+
+Blocking problems. Veto if any is true, and give one reason per problem, naming the file and the
+requirement:
+- The diff adds behaviour no requirement asks for (features, options, refactors or dependencies
+  beyond the spec). Small supporting code a requirement needs is fine.
+- The diff builds something the spec lists as "Not in scope".
+- The diff changes behaviour another requirement depends on without saying so.
+
+Notes, which never block: anything else worth the author's attention. Put these in "notes".
+
+Approve if there are no blocking problems. Judge scope, not code style or correctness. Be
+specific and brief; at most 10 reasons and 10 notes.`
+
+// Prompt builds the judge's prompt.
+func Prompt(in Input) string {
+	var b strings.Builder
+	if in.Diff == "" {
+		b.WriteString(specRubric)
+	} else {
+		b.WriteString(diffRubric)
+	}
+	fmt.Fprintf(&b, "\n\n<spec path=%q>\n%s\n</spec>\n", in.SpecPath, strings.TrimSpace(in.Spec))
+	if in.Diff != "" {
+		fmt.Fprintf(&b, "\n<diff>\n%s\n</diff>\n", strings.TrimSpace(in.Diff))
+	}
+	b.WriteString("\nAnswer only with the JSON verdict.")
+	return b.String()
+}
+
+type verdict struct {
+	Decision string   `json:"decision"`
+	Reasons  []string `json:"reasons"`
+	Notes    []string `json:"notes"`
+}
+
+// parseVerdict accepts only a well-formed verdict; anything else is an error.
+func parseVerdict(structured json.RawMessage, text string) (*verdict, error) {
+	raw := []byte(structured)
+	if len(raw) == 0 {
+		raw = []byte(strings.TrimSpace(text))
+	}
+	var v verdict
+	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&v); err != nil {
+		return nil, fmt.Errorf("answer isn't a verdict: %v", err)
+	}
+	switch v.Decision {
+	case "approve":
+		if len(v.Reasons) > 0 {
+			return nil, errors.New("an approval can't list blocking reasons; notes go in \"notes\"")
+		}
+	case "veto":
+		if len(v.Reasons) == 0 {
+			return nil, errors.New("a veto must give at least one reason")
+		}
+	default:
+		return nil, fmt.Errorf("decision %q is neither approve nor veto", v.Decision)
+	}
+	return &v, nil
+}
+
+// Judge runs the check with one engine and returns the outcome and its run record.
+func Judge(ctx context.Context, eng engine.Engine, info engine.Info, in Input) Outcome {
+	action := "spec-review"
+	if in.Diff != "" {
+		action = "diff-review"
+	}
+	rec := &record.Record{
+		Schema: record.Schema, ID: NewID(time.Now()), Primitive: "lagniappe", Action: action,
+		StartedAt: time.Now().UTC(),
+		Engine:    record.Engine{ID: eng.ID(), Version: info.Version, Model: in.Model},
+		Subject:   &record.Subject{Spec: in.SpecPath},
+	}
+	finish := func(status, summary string, approved bool, reasons []string) Outcome {
+		rec.EndedAt = time.Now().UTC()
+		rec.Result = record.Result{Status: status, Summary: summary}
+		d := "veto"
+		if approved {
+			d = "approve"
+		}
+		rec.Verdict = &record.Verdict{Decision: d, Reasons: reasons}
+		return Outcome{Approved: approved, Reasons: reasons, Record: rec}
+	}
+
+	if info.Problem != "" {
+		return finish("error", info.Problem, false, []string{"lagniappe couldn't run: " + info.Problem})
+	}
+	res, err := eng.Run(ctx, engine.Request{
+		Prompt: Prompt(in), Dir: in.Dir, Mode: engine.ReadOnly,
+		Schema: json.RawMessage(Schema), Model: in.Model, Timeout: in.Timeout,
+	})
+	if res != nil {
+		rec.Usage = &record.Usage{DurationSeconds: res.Duration.Seconds(), Turns: res.Turns,
+			InputTokens: res.InputTokens, OutputTokens: res.OutputTokens}
+		if res.Model != "" {
+			rec.Engine.Model = res.Model
+		}
+	}
+	if err != nil {
+		return finish("error", err.Error(), false, []string{"lagniappe couldn't get a verdict, so it vetoes: " + err.Error()})
+	}
+	v, err := parseVerdict(res.Structured, res.Text)
+	if err != nil {
+		return finish("invalid", err.Error(), false, []string{"the judge's answer wasn't a valid verdict, so it counts as a veto: " + err.Error()})
+	}
+	var out Outcome
+	if v.Decision == "approve" {
+		out = finish("ok", fmt.Sprintf("approved; %d notes", len(v.Notes)), true, nil)
+	} else {
+		out = finish("vetoed", fmt.Sprintf("%d blocking reasons; %d notes", len(v.Reasons), len(v.Notes)), false, v.Reasons)
+	}
+	out.Notes = v.Notes
+	return out
+}
+
+// NewID returns a run ID that sorts by time: base-36 milliseconds, zero-padded to a fixed
+// width (good past the year 5000), then random digits.
+func NewID(t time.Time) string {
+	var r [4]byte
+	_, _ = rand.Read(r[:])
+	n := uint64(r[0])<<24 | uint64(r[1])<<16 | uint64(r[2])<<8 | uint64(r[3])
+	ms := strconv.FormatInt(t.UnixMilli(), 36)
+	rnd := strconv.FormatUint(n, 36)
+	return strings.Repeat("0", 9-len(ms)) + ms + strings.Repeat("0", 7-len(rnd)) + rnd
+}
