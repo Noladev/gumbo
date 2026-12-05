@@ -1,0 +1,64 @@
+# Gumbo
+
+**A production-grade software factory for small teams, built on the coding-agent subscriptions you
+already pay for.**
+
+Software factories route approved work through coding agents, independent checks and evidence-based
+review, so agent-written changes arrive verified and auditable instead of piling up in a review
+queue. Today they mostly exist at companies spending thousands of dollars a day on per-token APIs.
+Gumbo asks a different question: what does a *right-sized* factory look like for a team of two to
+ten, running on Claude Code and Antigravity subscriptions?
+
+> **Status: incubating.** This repo is where Gumbo's primitives grow until they're ready to stand on
+> their own. We're building in public, factory runs and all.
+
+## The idea
+
+Gumbo isn't a platform. It's a recipe: a set of **primitives**, each useful on its own, that roll up
+into a factory.
+
+| Primitive | Useful alone because… | In Gumbo, it's… | Status |
+|---|---|---|---|
+| [**firstroux**](https://github.com/Noladev/firstroux) | Stack decisions and executable specs for any project | The task input: spec packets | Own repo, concept |
+| **lagniappe** | Spec + diff → approve or veto, judged by a *different* model family | The scope gate: *no lagniappe* | Planned |
+| **harness kit** | One set of agent rules and skills that works in Claude Code and Antigravity; hooks that block test-skipping and lint overrides | The repo setup every project gets | Planned |
+| **quota ledger** | "How much of my plan am I using, and on what?" | Cost per merged change, in quota | Planned |
+| **dispatcher** | Approved issue → isolated worktree → bounded agent run → checks → PR with evidence | The assembly line | Planned |
+| **holdout runner** | Tests the agent never sees, run against the build | The defence against agents gaming visible tests | Later |
+
+Names marked lowercase are working names.
+
+## What "production-grade" means here
+
+Not volume. Controls:
+
+- **Every run leaves a record**: what was asked, what ran, what it cost in quota, what the checks
+  and the judge said.
+- **Nothing starts from a stranger's text.** Agents only act on work a maintainer approved.
+- **Passing means something**: deterministic checks, a cross-family judge, and holdout tests the
+  agent can't read.
+- **Risk tiers**: docs and tests can fast-track on clean evidence; auth, data, schema and CI changes
+  need a human.
+- **No secrets in the agent's environment.**
+
+## What "on your subscriptions" means here
+
+- **Deterministic first.** Every step that can be a script is one, because scripts cost no quota.
+- **Quota-aware.** Gumbo knows how much of each window is left and backs off before it gets in
+  the way of your own work.
+- **Cross-family by design.** The judge runs on a different model family from the author, which
+  is better review *and* spreads load across subscriptions.
+- **Within the terms.** Each person runs on their own login. The official CLIs run unmodified.
+  Work starts from human-approved issues. Subscriptions are never pooled or shared. If a vendor's
+  terms don't allow something, Gumbo doesn't do it.
+
+## How the primitives fit together
+
+Each primitive is a CLI plus an [Agent Skills](https://agentskills.io/specification) skill. They talk
+through **files with published JSON schemas** (spec packet, verdict, run record), never a shared
+server, so you can adopt one without the rest. See [primitives/README.md](primitives/README.md) for
+how a primitive incubates here and when it graduates to its own repo.
+
+## License
+
+[Apache-2.0](LICENSE)
