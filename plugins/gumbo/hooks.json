@@ -1,0 +1,16 @@
+{
+  "gumbo-no-verify": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "gumbo hook no-verify --host antigravity",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

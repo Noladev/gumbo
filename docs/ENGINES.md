@@ -14,6 +14,19 @@ vendor. Each talks to an **engine adapter**, and each person runs on their own e
 **Rule for "now":** nothing in a primitive may assume Claude Code or Antigravity. If it only works
 with one, it goes behind the adapter or it doesn't ship.
 
+## Platforms
+
+**Everything Gumbo ships runs natively on every platform its supported engines run on.** Today that's
+macOS, Linux and Windows (native and WSL), on x86_64 and ARM. People use these tools wherever the
+tools run, and guardrail hooks fire on every tool call inside their own session, so a hook that
+needs WSL or a runtime they don't have is a broken guardrail.
+
+**Isolation features are optional.** A sandbox profile (container with restricted network) may need a
+container runtime; nothing else in Gumbo may.
+
+Gumbo's tooling is written in **Go** for this reason: one static binary per platform, no runtime to
+install, fast enough to run on every tool call, cross-compiled from one machine.
+
 ## Two layers of "support"
 
 Supporting an engine means two different things, and Gumbo handles them separately:
@@ -82,6 +95,17 @@ were tested on a real install; the rest are from vendor docs.
    aren't documented; adapters probe them and degrade to "unknown", never to a crash or a guess.
 
 ## What we verified so far
+
+**Antigravity hook decisions (CLI 1.5.24, 2026-12-05).** A `PreToolUse` hook must answer, and the
+answers don't mean what you'd guess:
+
+| Hook answer | Effect |
+|---|---|
+| `{"decision":"deny","reason":...}` | Blocks the call; the agent sees the reason |
+| `{"decision":"ask"}` | Hands the call to the user's normal permission flow. **Gumbo's "no objection"** |
+| `{}` | **Denies** the call, with an empty reason |
+| `{"decision":"allow"}` | Auto-approves, bypassing the user's permissions. Gumbo never sends it |
+
 
 See the dated test notes in [firstroux's concept](https://github.com/Noladev/firstroux/blob/main/docs/CONCEPT.md)
 (section 6.4): `agy -p` runs headless from a script, returns schema-valid verdicts, enforces read-only

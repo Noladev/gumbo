@@ -23,6 +23,11 @@ Just enough harness to build everything else the same way, in both hosts.
 **Done when:** a trivial "hello" skill and hook install and behave the same in Claude Code and
 Antigravity from one source.
 
+**Status (2026-12-05):** built. `gumbo pack` generates one plugin folder that passes both
+`claude plugin validate` and `agy plugin validate --strict`. The `gumbo-hello` skill and the
+`no-verify` guard are verified live in Antigravity (blocks `--no-verify`, leaves allowed commands
+alone). **Open:** the same live run in Claude Code, and a full plugin install in both hosts.
+
 ## M1. Make the roux (spec work, for real)
 
 The first thing we actually use.
@@ -35,8 +40,9 @@ The first thing we actually use.
   before scoring), packaged for both hosts.
 - `roux check` runs as a hook and in CI.
 
-**Done when:** we write Gumbo's next spec (the run-record schema's successor or lagniappe's spec)
-with Roux, from both Claude Code and Antigravity, and it passes `roux check`.
+**Done when:** we write real specs we need with Roux, from both Claude Code and Antigravity, and
+they pass `roux check`. First targets: specs for one of our own (private) projects; those specs
+live in that project's repo, and only the tooling and lessons land here.
 
 ## M2. Taste it (lagniappe v0)
 

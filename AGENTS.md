@@ -1,0 +1,38 @@
+# Gumbo: agent instructions
+
+Gumbo is a software factory for small teams that runs on coding-agent subscriptions. This repo
+incubates its primitives. Read [README.md](README.md) for the idea, [docs/ENGINES.md](docs/ENGINES.md)
+for the engine and platform rules, [docs/ROADMAP.md](docs/ROADMAP.md) for what's next.
+
+## Commands
+
+- Build: `go build ./...`
+- Test: `go test ./...`
+- Vet: `go vet ./...`
+- Regenerate plugin files: `go run ./cmd/gumbo pack`
+- Check generated files are current: `go run ./cmd/gumbo pack --check` (CI fails if not)
+
+## Layout
+
+- `cmd/gumbo/`: the `gumbo` CLI.
+- `internal/`: packages behind the CLI (`hook`, `pack`, `record`).
+- `plugin/`: **the one source** for the Gumbo plugin (manifest, skills, hook definitions).
+- `plugins/gumbo/`: **generated** plugin for Claude Code and Antigravity. Never edit by hand; edit
+  `plugin/` and run `pack`.
+- `schemas/`: published JSON schemas (the contracts between primitives).
+- `primitives/`: incubating primitives.
+
+## Rules
+
+- **Engine-neutral.** No primitive assumes Claude Code or Antigravity. Engine differences live in
+  adapters (`internal/hook` for hook dialects).
+- **Every platform.** Code must work on macOS, Linux and Windows. Use `filepath`, never hardcoded
+  separators; no shell-specific syntax in generated hook commands.
+- **Standard library first.** Add a dependency only when it removes real complexity, and say why in
+  the commit.
+- **Never trust an agent's success.** Validate every structured result; invalid means failed.
+- **Public repo hygiene.** No collaborator names, private project details, local paths, emails or
+  account usage numbers in code, docs, tests or commit messages.
+- **Guardrails fail safe for permissions, open for crashes.** A guard with no objection must never
+  grant permission (Antigravity: answer `{"decision":"ask"}`; `{}` denies and `"allow"` bypasses
+  the user's permissions. Claude Code: print nothing).

@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Noladev/gumbo/schemas/run-record.v0.schema.json",
+  "title": "Gumbo run record v0",
+  "description": "One record per primitive invocation that does real work. Every Gumbo primitive writes these; the quota ledger reads them. Contains no secrets, emails or local paths.",
+  "type": "object",
+  "required": ["schema", "id", "primitive", "action", "startedAt", "endedAt", "engine", "result"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "gumbo.run-record/v0" },
+    "id": { "type": "string", "pattern": "^[0-9a-z]{8,64}$", "description": "Unique, sortable by time." },
+    "primitive": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$", "description": "e.g. roux, lagniappe, dispatcher." },
+    "action": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$", "description": "e.g. check, judge, author." },
+    "startedAt": { "type": "string", "format": "date-time" },
+    "endedAt": { "type": "string", "format": "date-time" },
+    "operator": {
+      "type": "object",
+      "description": "Whose subscription and approval this ran under. A public handle only.",
+      "additionalProperties": false,
+      "properties": { "handle": { "type": "string" } }
+    },
+    "engine": {
+      "type": "object",
+      "required": ["id"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "description": "none, claude-code, antigravity, ..." },
+        "version": { "type": "string" },
+        "model": { "type": "string" },
+        "effort": { "type": "string" }
+      }
+    },
+    "subject": {
+      "type": "object",
+      "description": "What the run was about.",
+      "additionalProperties": false,
+      "properties": {
+        "repo": { "type": "string" },
+        "ref": { "type": "string" },
+        "issue": { "type": "string" },
+        "spec": { "type": "string" }
+      }
+    },
+    "budget": {
+      "type": "object",
+      "description": "Remaining allowance seen before and after the run, per pool and window.",
+      "additionalProperties": false,
+      "properties": {
+        "before": { "$ref": "#/$defs/budgetSnapshot" },
+        "after": { "$ref": "#/$defs/budgetSnapshot" }
+      }
+    },
+    "usage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "durationSeconds": { "type": "number", "minimum": 0 },
+        "turns": { "type": "integer", "minimum": 0 },
+        "inputTokens": { "type": "integer", "minimum": 0 },
+        "outputTokens": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "result": {
+      "type": "object",
+      "required": ["status"],
+      "additionalProperties": false,
+      "properties": {
+        "status": { "enum": ["ok", "failed", "vetoed", "invalid", "error", "skipped"] },
+        "summary": { "type": "string" }
+      }
+    },
+    "verdict": {
+      "type": "object",
+      "required": ["decision"],
+      "additionalProperties": false,
+      "properties": {
+        "decision": { "enum": ["approve", "veto"] },
+        "reasons": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "links": { "type": "array", "items": { "type": "string" } }
+  },
+  "$defs": {
+    "budgetSnapshot": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["pool", "window"],
+        "additionalProperties": false,
+        "properties": {
+          "pool": { "type": "string", "description": "e.g. claude, gemini, claude-and-gpt." },
+          "window": { "type": "string", "description": "e.g. 5h, weekly." },
+          "remainingPct": { "type": ["number", "null"], "minimum": 0, "maximum": 100, "description": "null when the engine can't say." },
+          "resetsAt": { "type": "string", "format": "date-time" }
+        }
+      }
+    }
+  }
+}
