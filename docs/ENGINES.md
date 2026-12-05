@@ -1,0 +1,90 @@
+# Engines: bring your own subscription
+
+Gumbo runs on the coding-agent subscriptions you already have. No primitive is written against one
+vendor. Each talks to an **engine adapter**, and each person runs on their own engine, plan and login.
+
+## Roadmap
+
+| Stage | Engines | Why |
+|---|---|---|
+| **Now: prove it** | **Claude Code** (Anthropic plans), **Antigravity** (`agy`, Google AI plans) | The two subscriptions we hold; they let us prove cross-family review on day one |
+| Next: the big 3 | **+ Codex CLI** (OpenAI ChatGPT plans) | Completes bring-your-own-subscription for the three major vendors |
+| Later: open and local | Open-weights and local models through an open harness (e.g. OpenCode or goose against a local or self-hosted model) | No vendor quota at all; the budget becomes your own compute and time |
+
+**Rule for "now":** nothing in a primitive may assume Claude Code or Antigravity. If it only works
+with one, it goes behind the adapter or it doesn't ship.
+
+## Two layers of "support"
+
+Supporting an engine means two different things, and Gumbo handles them separately:
+
+1. **The engine adapter** (Gumbo calls the engine). Used when a primitive runs an agent headless:
+   the dispatcher running an author, lagniappe running a judge.
+2. **The host experience** (the person drives Gumbo *from* the engine). Skills, commands, hooks
+   and plugins, so using Gumbo inside Claude Code or Antigravity feels native.
+
+### 1. Engine adapter contract (draft)
+
+Every adapter is a small module that answers the same questions in the same JSON shapes:
+
+| Operation | Input | Output |
+|---|---|---|
+| `describe` | – | Engine id, version, models available, features supported (structured output, read-only mode, sandbox, resume, remote runs) |
+| `run` | Prompt, working directory, mode (`read-only` / `edit`), model, effort, timeout, turn cap, optional JSON schema | Status, final text, structured result (validated by Gumbo, never trusted), turns, duration, usage, denied actions, conversation id |
+| `budget` | – | Remaining allowance per pool and window (e.g. 5-hour and weekly), or `unknown`, in one normalized shape |
+| `resume` | Conversation id + prompt | Same as `run` |
+
+What adapters must normalize, because engines differ:
+
+- **Success is not success.** An engine may report success with no result (we saw Antigravity
+  do this when a needed action was denied). The adapter reports what happened; Gumbo decides.
+- **Read-only is enforced by the engine's own mode**, not by asking nicely in the prompt.
+- **Budget may be unknown.** An adapter that can't read remaining quota says so, and Gumbo falls
+  back to counting its own runs.
+- **Local engines report budget in their own units** (tokens or wall-clock time). The ledger stores
+  units alongside numbers rather than pretending everything is a percentage.
+
+### 2. Host experience: first-class in each engine
+
+"First-class" means a person living in either tool gets the same Gumbo: same skills, same commands,
+same guardrails, installed the way that tool installs things. Strategy: **one source, generated
+per-host packaging**. We write each artifact once and a build step emits each host's dialect.
+
+Research as of 2026-12-05 (Claude Code ~v2.1.3xx, Antigravity CLI 1.5.x). Rows marked *verified*
+were tested on a real install; the rest are from vendor docs.
+
+| Surface | Claude Code | Antigravity | Gumbo's approach |
+|---|---|---|---|
+| Instructions | `CLAUDE.md` (+ `@imports`, `.claude/rules/` with `paths:`); reads `AGENTS.md` only if no `CLAUDE.md` exists | `AGENTS.md` / `GEMINI.md`, `.agents/rules/` with `trigger:`; ignores `CLAUDE.md`; ~20k-token rule budget | **`AGENTS.md` is the source.** `CLAUDE.md` is one line: `@AGENTS.md`. Path-scoped rules generated in both dialects |
+| Skills | `.claude/skills/`; many extra frontmatter fields | `.agents/skills/`; `name` + `description` documented | **Agent Skills spec only** in the source; build mirrors into both folders; Claude-only fields added only in the Claude build |
+| Commands | Skills are slash commands | Skills are slash commands; workflows migrating to skills | Same skills. Don't rely on `$ARGUMENTS` substitution (lost in conversion) |
+| Hooks | 34 events; exit-code or JSON decisions; snake_case input; tool names `Bash`, `Edit`… | 6 events (SessionStart, Pre/PostToolUse, Pre/PostInvocation, Stop); JSON decisions only; camelCase input; `run_command`, `edit_file`… | **One hook script per guardrail** with a thin dialect adapter (detect payload, map tool names, answer in JSON). Guardrails use only the 6 shared events |
+| Plugins | `.claude-plugin/plugin.json`, marketplaces | `plugin.json` / `.antigravity-plugin/`; installs from GitHub URL; *verified:* recognizes Claude plugins and converts them on install | **One repo, two manifests**, both validated in CI (`claude plugin validate`, `agy plugin validate --strict`). Don't depend on the converter |
+| Subagents | `.claude/agents/*.md` | `.agents/agents/*.md` | Shared body, generated frontmatter per host |
+| MCP | `.mcp.json` | `mcp_config.json` | Generated from one `mcpServers` source; HTTP only (no SSE) |
+| Permissions | `permissions.allow/deny/ask`, `Bash(git *)`; modes incl. `plan` | `permissions.allow/deny/ask`, `command(git)`; modes `plan` / `accept-edits` / `auto` | One policy source, generated per host; the judge always runs read-only |
+| Headless | `-p`, JSON, `--json-schema`, `--max-turns`, `--allowedTools` | *verified:* `-p`, JSON, `--json-schema`, `--mode plan`; no turn cap; reports success even when a needed action was denied | Adapter normalizes; Gumbo enforces timeouts and validates every result |
+| Background & schedule | Cloud sessions and cloud scheduled tasks; GitHub-event triggers; open PRs; GitHub Action on subscription token | Remote Agents (personal Pro/Ultra), `/schedule`, `/automation`; no GitHub-event triggers or Action documented | Gumbo's dispatcher is the common scheduler; each host's cloud runner is an optional backend |
+| Quota visibility | Statusline input `rate_limits` (5-hour, 7-day: used %, reset time); Agent SDK `rate_limit_event`; no CLI subcommand | *verified:* `agy usage` prints remaining % per pool (Gemini; Claude and GPT) per 5-hour and weekly window (undocumented, so pin and probe); statusline `quota` | Ledger reads both; statusline capture is the shared fallback |
+| Telemetry | Native OpenTelemetry | None native | Telemetry emitted from Gumbo's own hooks and run records, same for both |
+| Team admin | Managed settings, Team/Enterprise admin | No org controls on personal plans | Team policy lives **in the repo** (versioned config), so it works the same everywhere |
+
+### Parity rules
+
+1. **The lowest common denominator is the contract; extras are progressive.** Guardrails must work
+   on the 6 hook events both hosts share. Claude-only extras (more events, OTel) may add richness,
+   never correctness.
+2. **Generated, never hand-synced.** One source; a build emits both hosts' files; CI fails if the
+   generated files drift.
+3. **Both hosts in CI.** Every primitive's plugin validates against both hosts' validators, and
+   the end-to-end smoke test runs once per engine.
+4. **Verify undocumented behavior at runtime.** `agy usage` and the plugin converter work today but
+   aren't documented; adapters probe them and degrade to "unknown", never to a crash or a guess.
+
+## What we verified so far
+
+See the dated test notes in [firstroux's concept](https://github.com/Noladev/firstroux/blob/main/docs/CONCEPT.md)
+(section 6.4): `agy -p` runs headless from a script, returns schema-valid verdicts, enforces read-only
+mode, and exposes remaining quota per model pool. Antigravity also recognizes Claude Code plugins:
+`agy plugin validate` reports that `plugin install` converts them, so one plugin source may serve
+both hosts.

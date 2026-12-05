@@ -7,10 +7,14 @@ Software factories route approved work through coding agents, independent checks
 review, so agent-written changes arrive verified and auditable instead of piling up in a review
 queue. Today they mostly exist at companies spending thousands of dollars a day on per-token APIs.
 Gumbo asks a different question: what does a *right-sized* factory look like for a team of two to
-ten, running on Claude Code and Antigravity subscriptions?
+ten, running on the subscriptions its people already have? Today that's Claude Code and Antigravity;
+next the other major vendors, then open-weights and local models. See [docs/ENGINES.md](docs/ENGINES.md).
 
 > **Status: incubating.** This repo is where Gumbo's primitives grow until they're ready to stand on
 > their own. We're building in public, factory runs and all.
+>
+> Read next: [what a factory must do](docs/CAPABILITIES.md) · [engines](docs/ENGINES.md) ·
+> [roadmap](docs/ROADMAP.md)
 
 ## The idea
 
@@ -19,14 +23,14 @@ into a factory.
 
 | Primitive | Useful alone because… | In Gumbo, it's… | Status |
 |---|---|---|---|
-| [**firstroux**](https://github.com/Noladev/firstroux) | Stack decisions and executable specs for any project | The task input: spec packets | Own repo, concept |
+| [**Roux**](https://github.com/Noladev/firstroux) (the firstroux project) | Stack decisions and executable specs for any project | The task input: spec packets | Own repo, concept |
 | **lagniappe** | Spec + diff → approve or veto, judged by a *different* model family | The scope gate: *no lagniappe* | Planned |
 | **harness kit** | One set of agent rules and skills that works in Claude Code and Antigravity; hooks that block test-skipping and lint overrides | The repo setup every project gets | Planned |
 | **quota ledger** | "How much of my plan am I using, and on what?" | Cost per merged change, in quota | Planned |
 | **dispatcher** | Approved issue → isolated worktree → bounded agent run → checks → PR with evidence | The assembly line | Planned |
 | **holdout runner** | Tests the agent never sees, run against the build | The defence against agents gaming visible tests | Later |
 
-Names marked lowercase are working names.
+Lowercase names are working names. The CLI for Roux is `roux`.
 
 ## What "production-grade" means here
 
