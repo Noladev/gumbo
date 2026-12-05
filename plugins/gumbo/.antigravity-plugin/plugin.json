@@ -1,0 +1,18 @@
+{
+  "author": {
+    "name": "Noladev",
+    "url": "https://github.com/Noladev"
+  },
+  "description": "Gumbo: a production-grade software factory for small teams, on the coding-agent subscriptions you already pay for.",
+  "homepage": "https://github.com/Noladev/gumbo",
+  "keywords": [
+    "software-factory",
+    "agents",
+    "guardrails",
+    "specs"
+  ],
+  "license": "Apache-2.0",
+  "name": "gumbo",
+  "repository": "https://github.com/Noladev/gumbo",
+  "version": "0.0.1"
+}

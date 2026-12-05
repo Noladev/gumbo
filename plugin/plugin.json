@@ -1,0 +1,13 @@
+{
+  "name": "gumbo",
+  "version": "0.0.1",
+  "description": "Gumbo: a production-grade software factory for small teams, on the coding-agent subscriptions you already pay for.",
+  "author": { "name": "Noladev", "url": "https://github.com/Noladev" },
+  "homepage": "https://github.com/Noladev/gumbo",
+  "repository": "https://github.com/Noladev/gumbo",
+  "license": "Apache-2.0",
+  "keywords": ["software-factory", "agents", "guardrails", "specs"],
+  "guards": [
+    { "name": "no-verify", "event": "PreToolUse", "timeout": 10 }
+  ]
+}
