@@ -23,8 +23,8 @@ into a factory.
 
 | Primitive | Useful alone because… | In Gumbo, it's… | Status |
 |---|---|---|---|
-| [**Roux**](https://github.com/Noladev/firstroux) (the firstroux project) | Stack decisions and executable specs for any project | The task input: spec packets | Own repo, concept |
-| **lagniappe** | Spec + diff → approve or veto, judged by a *different* model family | The scope gate: *no lagniappe* | Planned |
+| [**Roux**](https://github.com/Noladev/firstroux) (the firstroux project) | Stack decisions and executable specs for any project | The task input: spec packets | Own repo; `roux check`, `roux packet` and two skills work |
+| **lagniappe** | Spec + diff → approve or veto, judged by a *different* model family | The scope gate: *no lagniappe* | v0 in `gumbo lagniappe` |
 | **harness kit** | One set of agent rules and skills that works in Claude Code and Antigravity; hooks that block test-skipping and lint overrides | The repo setup every project gets | Planned |
 | **quota ledger** | "How much of my plan am I using, and on what?" | Cost per merged change, in quota | Planned |
 | **dispatcher** | Approved issue → isolated worktree → bounded agent run → checks → PR with evidence | The assembly line | Planned |

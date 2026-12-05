@@ -3,12 +3,19 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"time"
 
+	"github.com/Noladev/gumbo/internal/engine"
 	"github.com/Noladev/gumbo/internal/hook"
+	"github.com/Noladev/gumbo/internal/lagniappe"
 	"github.com/Noladev/gumbo/internal/pack"
 	"github.com/Noladev/gumbo/internal/record"
 )
@@ -21,6 +28,10 @@ Usage:
   gumbo hook <guard> [--host claude-code|antigravity]   run a guardrail (reads the host's hook JSON on stdin)
   gumbo pack [--check] [--src plugin] [--out plugins/gumbo]   generate the plugin for every host
   gumbo record validate <file>...                     validate run records
+  gumbo engines                                       which engines are installed and logged in
+  gumbo lagniappe --engine ID --spec FILE [--diff FILE | --base REF] [--model M]
+                                                      scope-judge a spec, or a change against it;
+                                                      exit 0 approve, 1 veto (errors veto too)
   gumbo version
 `
 
@@ -37,6 +48,14 @@ func main() {
 		err = runPack(os.Args[2:])
 	case "record":
 		err = runRecord(os.Args[2:])
+	case "engines":
+		err = runEngines()
+	case "lagniappe":
+		var approved bool
+		approved, err = runLagniappe(os.Args[2:])
+		if err == nil && !approved {
+			os.Exit(1)
+		}
 	case "version", "--version":
 		fmt.Println("gumbo", version)
 	case "help", "-h", "--help":
@@ -139,4 +158,102 @@ func runRecord(args []string) error {
 		return fmt.Errorf("%d of %d run records invalid", failed, len(args)-1)
 	}
 	return nil
+}
+
+func runEngines() error {
+	ready := 0
+	for _, id := range []string{"claude-code", "antigravity"} {
+		eng, _ := engine.Get(id)
+		info := eng.Describe(context.Background())
+		switch {
+		case info.Problem != "":
+			fmt.Printf("%-12s %-10s %s\n", id, info.Version, info.Problem)
+		default:
+			ready++
+			exp := ""
+			if !info.LoginExpiresAt.IsZero() {
+				exp = fmt.Sprintf(" (login good until %s)", info.LoginExpiresAt.Format("2006-01-02"))
+			}
+			fmt.Printf("%-12s %-10s ready, subscription%s\n", id, info.Version, exp)
+		}
+	}
+	if ready == 0 {
+		return fmt.Errorf("no engine is ready")
+	}
+	return nil
+}
+
+func runLagniappe(args []string) (bool, error) {
+	fs := flag.NewFlagSet("lagniappe", flag.ContinueOnError)
+	engID := fs.String("engine", "", "engine to judge with: claude-code or antigravity (use a different family from the author)")
+	specPath := fs.String("spec", "", "the spec to judge, or to judge the change against")
+	diffPath := fs.String("diff", "", "a diff file to judge against the spec")
+	base := fs.String("base", "", "judge `git diff BASE...HEAD` against the spec")
+	model := fs.String("model", "", "model to ask for (the engine's default otherwise)")
+	runs := fs.String("runs", filepath.Join(".gumbo", "runs"), "directory for run records")
+	timeout := fs.Duration("timeout", 10*time.Minute, "give up after this long (and veto)")
+	if err := fs.Parse(args); err != nil {
+		return false, err
+	}
+	if *engID == "" || *specPath == "" {
+		return false, fmt.Errorf("lagniappe: --engine and --spec are required")
+	}
+	eng, err := engine.Get(*engID)
+	if err != nil {
+		return false, err
+	}
+	spec, err := os.ReadFile(*specPath)
+	if err != nil {
+		return false, err
+	}
+	var diff []byte
+	switch {
+	case *diffPath != "" && *base != "":
+		return false, fmt.Errorf("lagniappe: give --diff or --base, not both")
+	case *diffPath != "":
+		if diff, err = os.ReadFile(*diffPath); err != nil {
+			return false, err
+		}
+	case *base != "":
+		if diff, err = exec.Command("git", "diff", *base+"...HEAD").Output(); err != nil {
+			return false, fmt.Errorf("lagniappe: git diff %s...HEAD: %v", *base, err)
+		}
+		if len(diff) == 0 {
+			return false, fmt.Errorf("lagniappe: no changes between %s and HEAD", *base)
+		}
+	}
+	dir, _ := os.Getwd()
+	ctx := context.Background()
+	out := lagniappe.Judge(ctx, eng, eng.Describe(ctx), lagniappe.Input{
+		SpecPath: filepath.ToSlash(*specPath), Spec: string(spec), Diff: string(diff),
+		Dir: dir, Model: *model, Timeout: *timeout,
+	})
+
+	verdict := "VETO"
+	if out.Approved {
+		verdict = "APPROVE"
+	}
+	fmt.Printf("lagniappe (%s, %s): %s\n", out.Record.Engine.ID, out.Record.Action, verdict)
+	for _, r := range out.Reasons {
+		fmt.Println("  -", r)
+	}
+	if len(out.Notes) > 0 {
+		fmt.Println("notes (don't block):")
+		for _, n := range out.Notes {
+			fmt.Println("  ·", n)
+		}
+	}
+	if err := out.Record.Validate(); err != nil {
+		return false, fmt.Errorf("lagniappe: built an invalid run record: %v", err)
+	}
+	if err := os.MkdirAll(*runs, 0o755); err != nil {
+		return false, err
+	}
+	data, _ := json.MarshalIndent(out.Record, "", "  ")
+	file := filepath.Join(*runs, out.Record.ID+".json")
+	if err := os.WriteFile(file, append(data, '\n'), 0o644); err != nil {
+		return false, err
+	}
+	fmt.Println("run record:", filepath.ToSlash(file))
+	return out.Approved, nil
 }
