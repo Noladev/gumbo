@@ -16,8 +16,9 @@ Just enough harness to build everything else the same way, in both hosts.
   and Antigravity plugin files. CI runs both validators and fails on drift.
 - **Run-record schema v0**: the one shared format every primitive writes (who, what, engine, model,
   duration, budget snapshot before/after, result, verdicts).
-- Language decision for the CLIs (proposal: TypeScript on Node: one runtime for CLIs and hook
-  adapters, cross-platform, publishes as `@noladev/*`).
+- **Language: Go** (decided 2026-12-05) for the CLIs and hook adapters: one static binary per
+  platform with no runtime to install, ~5 ms startup for hooks that fire on every tool call, and
+  cross-compilation to every OS and architecture from one machine.
 
 **Done when:** a trivial "hello" skill and hook install and behave the same in Claude Code and
 Antigravity from one source.
