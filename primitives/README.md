@@ -24,4 +24,4 @@ A primitive moves to its own repo when all of these are true:
 3. **It stands on its own.** Its own tests, its own docs, its own release.
 
 Graduation keeps history (`git subtree split` or `git filter-repo`), and this repo keeps a pointer.
-firstroux skipped incubation: it started as its own repo.
+Roux skipped incubation: it started as its own repo, [firstroux](https://github.com/Noladev/firstroux).

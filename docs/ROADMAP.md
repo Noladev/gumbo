@@ -1,0 +1,83 @@
+# Roadmap: dogfood first
+
+Ordering rule: **build whatever lets us use Gumbo on our own work soonest.** The first real use is
+spec work: writing and checking specs with Roux, from either Claude Code or Antigravity. Every
+milestone ends with us using it, not just with it existing.
+
+Each milestone is proven on both engines we hold today (Claude Code, Antigravity). Other engines
+come later (see [ENGINES.md](ENGINES.md)).
+
+## M0. Mise en place (the kitchen setup)
+
+Just enough harness to build everything else the same way, in both hosts.
+
+- `AGENTS.md` as the instruction source in gumbo and firstroux; `CLAUDE.md` = `@AGENTS.md`.
+- **Packaging build**: one source of skills, hooks, MCP and permissions → generated Claude Code
+  and Antigravity plugin files. CI runs both validators and fails on drift.
+- **Run-record schema v0**: the one shared format every primitive writes (who, what, engine, model,
+  duration, budget snapshot before/after, result, verdicts).
+- Language decision for the CLIs (proposal: TypeScript on Node: one runtime for CLIs and hook
+  adapters, cross-platform, publishes as `@noladev/*`).
+
+**Done when:** a trivial "hello" skill and hook install and behave the same in Claude Code and
+Antigravity from one source.
+
+## M1. Make the roux (spec work, for real)
+
+The first thing we actually use.
+
+- `specs/spec-format.md`: Roux's opinions on what a spec is, written as Roux's own first spec
+  (the bootstrap).
+- `roux check` levels 1-2: schema-valid headers, unique and well-formed requirement IDs, no
+  dangling references, size caps, conventions referenced by ID.
+- Skills: **roux-specify** (outline first, then write) and **roux-decide** (criteria and weights
+  before scoring), packaged for both hosts.
+- `roux check` runs as a hook and in CI.
+
+**Done when:** we write Gumbo's next spec (the run-record schema's successor or lagniappe's spec)
+with Roux, from both Claude Code and Antigravity, and it passes `roux check`.
+
+## M2. Taste it (lagniappe v0)
+
+Cross-family review, applied first to specs, then to code.
+
+- **Spec review**: request + draft spec → verdict (missing cases, scope creep, untestable
+  requirements). Authored in one family, judged in the other.
+- **Diff review**: spec + diff → approve or veto (*no lagniappe*).
+- Schema-validated verdicts; an invalid or missing verdict is a veto. Every review writes a run record.
+
+**Done when:** every spec PR in firstroux and gumbo carries a lagniappe verdict.
+
+## M3. Count the cups (quota ledger v0)
+
+- Read remaining budget from both engines (`agy usage`; Claude Code statusline `rate_limits`).
+- Summarize run records: runs, verdicts, budget share per outcome.
+- Guard: refuse to start a run when the window is below a threshold the user sets.
+
+**Done when:** we can answer "what did last week's spec work cost us in quota, per engine?"
+
+## M4. The line (dispatcher v0)
+
+- Approved issue → fresh worktree → bounded author run (either engine) → `roux check` + project
+  checks → lagniappe → PR with evidence (spec link, checks, verdict, run record).
+- Human-triggered only. Retry cap of 1, CI round cap of 2.
+
+**Done when:** a small approved issue in one of our repos becomes a reviewable PR without us
+steering the agent.
+
+## M5. Executable all the way
+
+- `roux check` level 3: requirement-to-test traceability in the target repo.
+- Harness guardrail hooks (block test-skipping, lint overrides, edits to generated files and `.env`).
+- Risk tiers via rulesets/CODEOWNERS; security scanners wired in.
+
+## M6. Beyond the line
+
+- Holdout runner (agent-blind scenarios against the build).
+- Scheduled recipes within quota windows (entropy sweeps, doc gardening).
+- Codex CLI adapter, completing the big 3.
+
+## Later
+
+- Open-weights and local models through an open harness.
+- Graduating mature primitives to their own repos.
