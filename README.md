@@ -23,7 +23,7 @@ into a factory.
 
 | Primitive | Useful alone because… | In Gumbo, it's… | Status |
 |---|---|---|---|
-| [**Roux**](https://github.com/Noladev/firstroux) (the firstroux project) | Stack decisions and executable specs for any project | The task input: spec packets | Own repo; `roux check`, `roux packet` and two skills work |
+| [**Roux**](https://github.com/Noladev/firstroux) (the firstroux project) | Stack decisions and executable specs for any project | One way to write the task input (Gumbo takes any spec file) | Own repo; `roux check`, `roux packet` and two skills work |
 | **lagniappe** | Spec + diff → approve or veto, judged by a *different* model family | The scope gate: *no lagniappe* | v0 in `gumbo lagniappe` |
 | **harness kit** | One set of agent rules and skills that works in Claude Code and Antigravity; hooks that block test-skipping and lint overrides | The repo setup every project gets | Planned |
 | **quota ledger** | "How much of my plan am I using, and on what?" | Cost per merged change, in quota | Planned |
@@ -59,8 +59,9 @@ Not volume. Controls:
 ## How the primitives fit together
 
 Each primitive is a CLI plus an [Agent Skills](https://agentskills.io/specification) skill. They talk
-through **files with published JSON schemas** (spec packet, verdict, run record), never a shared
-server, so you can adopt one without the rest. See [primitives/README.md](primitives/README.md) for
+through **files with published JSON schemas** (verdict, run record), never a shared server, so
+you can adopt one without the rest. A spec is just a file: Gumbo doesn't parse its format, so you
+can write specs with Roux, your own template, or plain prose. See [primitives/README.md](primitives/README.md) for
 how a primitive incubates here and when it graduates to its own repo.
 
 ## License
