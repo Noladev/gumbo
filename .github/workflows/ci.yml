@@ -28,7 +28,7 @@ jobs:
       - run: go vet ./...
       - run: go test ./...
       - name: Specs pass roux check, and every requirement is named by a test
-        run: go run github.com/Noladev/firstroux/cmd/roux@2a5f46586e58e0248d4e40cf2c21338d60319023 check --trace .
+        run: go run github.com/Noladev/firstroux/cmd/roux@410ec68613a9402b50476dac810ea44b4df828fc check --trace .
       - name: Generated plugin is current
         run: go run ./cmd/gumbo pack --check
 
