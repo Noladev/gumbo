@@ -100,6 +100,17 @@ were tested on a real install; the rest are from vendor docs.
 answers, allowed shell commands run, and the `no-verify` guard blocks `git commit --no-verify` with
 Gumbo's reason, in Claude Code 2.1.337 (`--plugin-dir`) and Antigravity CLI 1.5.24.
 
+**After-tool feedback (2026-12-07).** The two hosts take PostToolUse answers differently, and
+both shapes were probed live before [check-after-edit](../specs/gumbo-check-hook.md) was built:
+
+- Claude Code 2.1.337 shows `{"decision":"block","reason":R}` to the model; the tool's result stands.
+- Antigravity CLI 1.5.25 parses hook output as strict protojson: one unknown field (`decision`,
+  `additionalContext`) voids the whole answer, logged only in `cli.log`. `{"overwriteResult":T}`
+  replaces the tool result the model sees, so Gumbo sends the original `result` plus its report.
+  `{}` means nothing to add.
+- Hooks run with the agent's PATH. On Windows from Git Bash, a `C:/...` entry in PATH splits at
+  the colon; put tool folders on PATH in the platform's own form.
+
 **Requirements this turned up for the dispatcher:**
 
 - **Scrub the host's environment before starting an engine.** Run from inside a Claude Code

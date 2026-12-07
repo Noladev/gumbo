@@ -46,10 +46,15 @@ type Author struct {
 }
 
 type Guard struct {
-	Name    string `json:"name"`
-	Event   string `json:"event"`
-	Timeout int    `json:"timeout"`
+	Name    string   `json:"name"`
+	Event   string   `json:"event"`
+	Timeout int      `json:"timeout"`
+	Args    []string `json:"args,omitempty"`
 }
+
+// safeArg keeps generated hook commands meaning the same in every shell the hosts use
+// (sh, bash, PowerShell, cmd): no quoting, globbing, separators or variables.
+var safeArg = regexp.MustCompile(`^[A-Za-z0-9_./,=:-]+$`)
 
 var pluginName = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
@@ -137,20 +142,36 @@ func hooks(src Source) (claude, agy any, err error) {
 		if !ok {
 			return nil, nil, fmt.Errorf("guard %q is not registered in internal/hook (have: %s)", g.Name, strings.Join(hook.Names(), ", "))
 		}
-		if g.Event != "PreToolUse" {
-			return nil, nil, fmt.Errorf("guard %q: only PreToolUse guards are supported so far", g.Name)
+		if g.Event != guard.Event {
+			return nil, nil, fmt.Errorf("guard %q runs on %s, not %q", g.Name, guard.Event, g.Event)
+		}
+		if guard.After == nil && len(g.Args) > 0 {
+			return nil, nil, fmt.Errorf("guard %q takes no args", g.Name)
+		}
+		for _, a := range g.Args {
+			if !safeArg.MatchString(a) {
+				return nil, nil, fmt.Errorf("guard %q: arg %q may only use letters, digits and _ . / , = : -", g.Name, a)
+			}
+		}
+		suffix := ""
+		if len(g.Args) > 0 {
+			suffix = " " + strings.Join(g.Args, " ")
 		}
 		for _, host := range []hook.Host{hook.ClaudeCode, hook.Antigravity} {
 			var names []string
 			for _, k := range guard.Kinds {
 				names = append(names, hook.Tools[host][k]...)
 			}
-			h := handler{Type: "command", Command: fmt.Sprintf("gumbo hook %s --host %s", g.Name, host), Timeout: g.Timeout}
+			h := handler{Type: "command", Command: fmt.Sprintf("gumbo hook %s --host %s%s", g.Name, host, suffix), Timeout: g.Timeout}
 			group := matcherGroup{Matcher: strings.Join(names, "|"), Hooks: []handler{h}}
 			if host == hook.ClaudeCode {
 				claudeEvents[g.Event] = append(claudeEvents[g.Event], group)
 			} else {
-				agyGroups[src.Name+"-"+g.Name] = map[string]any{g.Event: []matcherGroup{group}}
+				key := src.Name + "-" + g.Name
+				if _, dup := agyGroups[key]; dup {
+					return nil, nil, fmt.Errorf("guard %q is listed twice", g.Name)
+				}
+				agyGroups[key] = map[string]any{g.Event: []matcherGroup{group}}
 			}
 		}
 	}

@@ -133,3 +133,49 @@ func TestBuildWithoutGuardsShipsNoHooks(t *testing.T) {
 		t.Errorf("guardless README mentions the hook binary:\n%s", files["README.md"])
 	}
 }
+
+// SPEC-gumbo-check-hook SCN-006. Covers REQ-PCK-001, REQ-PCK-002, REQ-PCK-003.
+func TestBuildAfterToolGuardWithArgs(t *testing.T) {
+	dir := writeSource(t, goodSkill)
+	guard := func(args string) {
+		os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(`{
+		  "name": "demo", "version": "0.1.0", "description": "d",
+		  "author": {"name": "a"}, "homepage": "h", "repository": "r", "license": "Apache-2.0",
+		  "keywords": ["k"], "guards": [{"name": "check-after-edit", "event": "PostToolUse", "timeout": 30,
+		  "args": `+args+`}]}`), 0o644)
+	}
+	guard(`["--paths", "specs,decisions", "--", "roux", "check"]`)
+	files, err := Build(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var claude struct {
+		Hooks map[string][]matcherGroup `json:"hooks"`
+	}
+	json.Unmarshal(files[".claude-plugin/hooks.json"], &claude)
+	g := claude.Hooks["PostToolUse"]
+	if len(g) != 1 || g[0].Matcher != "Write|Edit|MultiEdit|NotebookEdit" ||
+		g[0].Hooks[0].Command != "gumbo hook check-after-edit --host claude-code --paths specs,decisions -- roux check" {
+		t.Fatalf("claude hooks: %s", files[".claude-plugin/hooks.json"])
+	}
+	var agy map[string]map[string][]matcherGroup
+	json.Unmarshal(files["hooks.json"], &agy)
+	a := agy["demo-check-after-edit"]["PostToolUse"]
+	if len(a) != 1 || a[0].Matcher != "write_file|edit_file" ||
+		a[0].Hooks[0].Command != "gumbo hook check-after-edit --host antigravity --paths specs,decisions -- roux check" {
+		t.Fatalf("antigravity hooks: %s", files["hooks.json"])
+	}
+
+	for _, bad := range []string{`["--", "roux", "check;", "rm"]`, `["--", "$(x)"]`, `["a b"]`, `[""]`} {
+		guard(bad)
+		if _, err := Build(dir); err == nil {
+			t.Errorf("args %s were accepted", bad)
+		}
+	}
+	os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(`{"name": "demo", "version": "0.1.0", "description": "d",
+	  "author": {"name": "a"}, "homepage": "h", "repository": "r", "license": "Apache-2.0", "keywords": ["k"],
+	  "guards": [{"name": "check-after-edit", "event": "PreToolUse", "timeout": 30, "args": ["--paths", "s", "--", "x"]}]}`), 0o644)
+	if _, err := Build(dir); err == nil {
+		t.Error("check-after-edit was packed on the wrong event")
+	}
+}

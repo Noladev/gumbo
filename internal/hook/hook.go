@@ -9,6 +9,10 @@
 //     is {"decision":"deny","reason":...}; no objection = {"decision":"ask"}, which hands
 //     the call to the user's normal permission flow. Verified on CLI 1.5.24: {} is treated
 //     as a denial, and "allow" auto-approves the call, bypassing the user's permissions.
+//
+// After a tool (PostToolUse), verified on Claude Code 2.1.337 and Antigravity CLI 1.5.25:
+// Claude Code shows {"decision":"block","reason":...} to the model; Antigravity parses output
+// as strict protojson and shows {"overwriteResult":...} in place of the tool's result.
 package hook
 
 import (
@@ -65,12 +69,15 @@ type Event struct {
 	Path    string // target file, for read/write/edit tools
 	CWD     string
 	Session string
+	Result  string // the tool's result, as Antigravity passes it to PostToolUse hooks
 }
 
-// Decision is a guard's answer. The zero value means "no objection".
+// Decision is a guard's answer. The zero value means "no objection" (before a tool)
+// or "nothing to report" (after it).
 type Decision struct {
 	Deny   bool
 	Reason string
+	Report string // after-tool only: text the agent should see
 }
 
 type claudePayload struct {
@@ -85,6 +92,7 @@ type agyPayload struct {
 	ConversationID string `json:"conversationId"`
 	CWD            string `json:"cwd"`
 	Event          string `json:"hookEventName"`
+	Result         string `json:"result"`
 	ToolCall       *struct {
 		Name string         `json:"name"`
 		Args map[string]any `json:"args"`
@@ -133,7 +141,7 @@ func Parse(data []byte, host Host) (*Event, error) {
 		if err := json.Unmarshal(data, &p); err != nil {
 			return nil, fmt.Errorf("antigravity hook payload: %w", err)
 		}
-		ev := &Event{Host: host, Name: p.Event, CWD: p.CWD, Session: p.ConversationID}
+		ev := &Event{Host: host, Name: p.Event, CWD: p.CWD, Session: p.ConversationID, Result: p.Result}
 		if p.ToolCall != nil {
 			ev.Tool = p.ToolCall.Name
 			ev.Kind = kindOf(host, p.ToolCall.Name)
@@ -150,9 +158,28 @@ func Respond(w io.Writer, ev *Event, d Decision) error {
 	if d.Deny && ev.Name != "PreToolUse" {
 		return fmt.Errorf("deny is only supported for PreToolUse, not %s", ev.Name)
 	}
+	if d.Report != "" && ev.Name != "PostToolUse" {
+		return fmt.Errorf("a report is only supported for PostToolUse, not %s", ev.Name)
+	}
 	var out any
-	switch ev.Host {
-	case ClaudeCode:
+	switch {
+	case ev.Name == "PostToolUse" && ev.Host == ClaudeCode:
+		if d.Report == "" {
+			return nil
+		}
+		// Verified on 2.1.337: the reason reaches the model; the tool's result stands.
+		out = map[string]any{"decision": "block", "reason": d.Report}
+	case ev.Name == "PostToolUse" && ev.Host == Antigravity:
+		// Verified on CLI 1.5.25: hook output is strict protojson (an unknown field voids
+		// it), and overwriteResult replaces what the model sees as the tool's result.
+		if d.Report == "" {
+			out = map[string]any{}
+		} else if ev.Result == "" {
+			out = map[string]any{"overwriteResult": d.Report}
+		} else {
+			out = map[string]any{"overwriteResult": ev.Result + "\n\n" + d.Report}
+		}
+	case ev.Host == ClaudeCode:
 		if !d.Deny {
 			return nil // no output: Claude Code applies the user's normal permissions
 		}
@@ -161,7 +188,7 @@ func Respond(w io.Writer, ev *Event, d Decision) error {
 			"permissionDecision":       "deny",
 			"permissionDecisionReason": d.Reason,
 		}}
-	case Antigravity:
+	case ev.Host == Antigravity:
 		if !d.Deny {
 			// "ask" defers to the user's permissions. Not {} (denies) or "allow" (bypasses).
 			out = map[string]any{"decision": "ask"}

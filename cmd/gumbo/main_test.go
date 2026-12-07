@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -68,4 +69,29 @@ func TestLagniappeGuardExitsTwo(t *testing.T) {
 	if _, err := runLagniappe([]string{"--engine", "x", "--spec", spec, "--min-remaining", "150"}, &out); err == nil {
 		t.Fatal("--min-remaining 150 was accepted")
 	}
+}
+
+// SPEC-gumbo-check-hook SCN-004. Covers REQ-HKC-006.
+func TestHookPassesArgsAndNeverFails(t *testing.T) {
+	cwd := t.TempDir()
+	payload := `{"hook_event_name":"PostToolUse","tool_name":"Write","cwd":` + jsonString(cwd) +
+		`,"tool_input":{"file_path":` + jsonString(filepath.Join(cwd, "specs", "a.md")) + `}}`
+	var out bytes.Buffer
+	err := runHook([]string{"check-after-edit", "--host", "claude-code", "--paths", "specs", "--", "gumbo-no-such-command-x"}, strings.NewReader(payload), &out)
+	if err != nil || out.Len() != 0 {
+		t.Fatalf("err %v, out %q", err, out.String())
+	}
+	// A guard given bad arguments still answers, with nothing to report.
+	err = runHook([]string{"check-after-edit", "--host=claude-code"}, strings.NewReader(payload), &out)
+	if err != nil || out.Len() != 0 {
+		t.Fatalf("bad args: err %v, out %q", err, out.String())
+	}
+	if err := runHook([]string{"no-verify", "--paths", "x"}, strings.NewReader(payload), &out); err == nil {
+		t.Fatal("no-verify accepted arguments")
+	}
+}
+
+func jsonString(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
 }

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/Noladev/gumbo/internal/engine"
@@ -27,6 +28,7 @@ const usage = `gumbo: a software factory for small teams, on your subscriptions.
 
 Usage:
   gumbo hook <guard> [--host claude-code|antigravity]   run a guardrail (reads the host's hook JSON on stdin)
+                                                      after-tool guards take arguments, (check-after-edit --paths specs -- roux check)
   gumbo pack [--check] [--src plugin] [--out plugins/gumbo]   generate the plugin for every host
   gumbo record validate <file>...                     validate run records
   gumbo engines                                       which engines are installed and logged in
@@ -84,27 +86,56 @@ func runHook(args []string, in io.Reader, out io.Writer) error {
 		return fmt.Errorf("hook: name a guard (have: %v)", hook.Names())
 	}
 	name := args[0]
-	fs := flag.NewFlagSet("hook", flag.ContinueOnError)
-	host := fs.String("host", "", "hook dialect: claude-code or antigravity (detected if omitted)")
-	if err := fs.Parse(args[1:]); err != nil {
-		return err
-	}
 	guard, ok := hook.Lookup(name)
 	if !ok {
 		return fmt.Errorf("hook: unknown guard %q (have: %v)", name, hook.Names())
+	}
+	host, rest := splitHost(args[1:])
+	if guard.After == nil && len(rest) > 0 {
+		return fmt.Errorf("hook: guard %q takes no arguments, got %q", name, rest)
 	}
 	data, err := io.ReadAll(in)
 	if err != nil {
 		return failOpen(err)
 	}
-	ev, err := hook.Parse(data, hook.Host(*host))
+	ev, err := hook.Parse(data, hook.Host(host))
 	if err != nil {
 		return failOpen(err)
 	}
-	if err := hook.Respond(out, ev, guard.Check(ev)); err != nil {
+	var d hook.Decision
+	if guard.After != nil {
+		report, err := guard.After(ev, rest, os.Stderr)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "gumbo hook (nothing reported):", err)
+		}
+		d.Report = report
+	} else {
+		d = guard.Check(ev)
+	}
+	if err := hook.Respond(out, ev, d); err != nil {
 		return failOpen(err)
 	}
 	return nil
+}
+
+// splitHost pulls --host out of a guard's arguments (before any "--"), leaving the rest
+// for the guard itself.
+func splitHost(args []string) (host string, rest []string) {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--":
+			return host, append(rest, args[i:]...)
+		case a == "--host" && i+1 < len(args):
+			host = args[i+1]
+			i++
+		case strings.HasPrefix(a, "--host="):
+			host = strings.TrimPrefix(a, "--host=")
+		default:
+			rest = append(rest, a)
+		}
+	}
+	return host, rest
 }
 
 func failOpen(err error) error {
