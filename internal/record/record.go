@@ -28,6 +28,7 @@ type Record struct {
 	Usage     *Usage    `json:"usage,omitempty"`
 	Result    Result    `json:"result"`
 	Verdict   *Verdict  `json:"verdict,omitempty"`
+	Checks    *Checks   `json:"checks,omitempty"`
 	Links     []string  `json:"links,omitempty"`
 }
 
@@ -74,6 +75,18 @@ type Result struct {
 	Summary string `json:"summary,omitempty"`
 }
 
+// Checks is a run's receipt: what Gumbo itself ran after the agent finished.
+type Checks struct {
+	Hash    string        `json:"hash"` // SHA-256 of the check list locked at the start
+	Results []CheckResult `json:"results"`
+}
+
+type CheckResult struct {
+	Command         string  `json:"command"`
+	ExitCode        int     `json:"exitCode"`
+	DurationSeconds float64 `json:"durationSeconds,omitempty"`
+}
+
 type Verdict struct {
 	Decision string   `json:"decision"`
 	Reasons  []string `json:"reasons,omitempty"`
@@ -84,6 +97,7 @@ var (
 	namePattern = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 	statuses    = map[string]bool{"ok": true, "failed": true, "vetoed": true, "invalid": true, "error": true, "skipped": true}
 	decisions   = map[string]bool{"approve": true, "veto": true}
+	hashPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
 // Parse decodes a record strictly: unknown fields are an error, as in the schema.
@@ -130,6 +144,19 @@ func (r *Record) Validate() error {
 	}
 	if r.Verdict != nil && !decisions[r.Verdict.Decision] {
 		add("verdict.decision %q is not approve or veto", r.Verdict.Decision)
+	}
+	if r.Checks != nil {
+		if !hashPattern.MatchString(r.Checks.Hash) {
+			add("checks.hash must be a lowercase hex SHA-256")
+		}
+		for _, c := range r.Checks.Results {
+			if c.Command == "" {
+				add("check results need a command")
+			}
+			if c.DurationSeconds < 0 {
+				add("check durationSeconds must not be negative")
+			}
+		}
 	}
 	if r.Budget != nil {
 		for _, set := range [][]BudgetEntry{r.Budget.Before, r.Budget.After} {

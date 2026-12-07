@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -110,8 +111,9 @@ func TestParseAgyUsage(t *testing.T) {
 			t.Fatalf("%s parsed without error", bad)
 		}
 	}
+	t.Setenv("GUMBO_HOME", t.TempDir())
 	if ws, err := (&Claude{}).Budget(context.Background()); ws != nil || err != nil {
-		t.Fatalf("Claude Code budget should be unknown (nil, nil), got %v, %v", ws, err)
+		t.Fatalf("with no status line snapshot, Claude Code's budget should be unknown (nil, nil), got %v, %v", ws, err)
 	}
 }
 
@@ -138,11 +140,11 @@ func TestParseClaudeAuth(t *testing.T) {
 func TestArgs(t *testing.T) {
 	c := (&Claude{}).args(Request{Prompt: "p", Mode: Edit, AllowCommands: []string{"roux check"}, Schema: []byte(`{}`)})
 	got := strings.Join(c, " ")
-	if !strings.Contains(got, "Bash(roux check)") || !strings.Contains(got, "--json-schema {}") || strings.Contains(got, "--disallowedTools") {
+	if !strings.Contains(got, "Bash(roux check)") || !strings.Contains(got, "PowerShell(roux check)") || !strings.Contains(got, "--json-schema {}") || strings.Contains(got, "--disallowedTools") {
 		t.Errorf("claude edit args: %s", got)
 	}
 	c = (&Claude{}).args(Request{Prompt: "p"})
-	if got := strings.Join(c, " "); !strings.Contains(got, "--disallowedTools Bash,Write") || strings.Contains(got, "Write,Edit --") {
+	if got := strings.Join(c, " "); !strings.Contains(got, "--disallowedTools Bash,PowerShell,Write") || strings.Contains(got, "Write,Edit --") {
 		t.Errorf("claude read-only args: %s", got)
 	}
 
@@ -168,5 +170,52 @@ func TestGet(t *testing.T) {
 	}
 	if !errors.Is(errors.Join(ErrDenied), ErrDenied) {
 		t.Error("ErrDenied doesn't unwrap")
+	}
+}
+
+// SPEC-gumbo-ledger SCN-005. Covers REQ-BUD-006, REQ-BUD-007, REQ-BUD-008, REQ-BUD-009.
+func TestStatusLineSnapshot(t *testing.T) {
+	t.Setenv("GUMBO_HOME", t.TempDir())
+	now := time.Date(2026, 12, 7, 18, 0, 0, 0, time.UTC)
+	soon, past := now.Add(2*time.Hour).Unix(), now.Add(-time.Hour).Unix()
+
+	line, err := StatusLine([]byte(`{"model":{"display_name":"Opus"}}`), now)
+	if err != nil || line != "Opus" {
+		t.Fatalf("no rate limits: %q, %v", line, err)
+	}
+	if ws, _ := claudeBudget(now); ws != nil {
+		t.Fatal("input without rate_limits saved a snapshot")
+	}
+
+	in := fmt.Sprintf(`{"model":{"display_name":"Opus"},"rate_limits":{"five_hour":{"used_percentage":23.5,"resets_at":%d},"seven_day":{"used_percentage":41.2,"resets_at":%d}}}`, soon, past)
+	line, err = StatusLine([]byte(in), now)
+	if err != nil || line != "Opus · 5h 24% used · weekly 41% used" {
+		t.Fatalf("line %q, %v", line, err)
+	}
+	ws, err := claudeBudget(now.Add(time.Minute))
+	if err != nil || len(ws) != 1 || ws[0].Pool != "Claude" || ws[0].Window != "5h" || ws[0].RemainingPct != 76.5 ||
+		!ws[0].AsOf.Equal(now) || ws[0].ResetsAt.Unix() != soon {
+		t.Fatalf("budget %+v, %v", ws, err)
+	}
+	if _, err := StatusLine([]byte("not json"), now); err == nil {
+		t.Fatal("garbage input gave no error")
+	}
+}
+
+func TestResolvePrefersExeOverShim(t *testing.T) {
+	look := func(string) (string, error) { return `C:\npm\claude.cmd`, nil }
+	has := func(p string) bool { return p == `C:\local\claude.exe` }
+	path := `C:\npm;C:\local`
+	if p, shim := resolve("claude", "windows", path, look, has); p != `C:\local\claude.exe` || shim {
+		t.Fatalf("got %s, %v", p, shim)
+	}
+	if p, shim := resolve("claude", "windows", `C:\npm`, look, has); p != `C:\npm\claude.cmd` || !shim {
+		t.Fatalf("no exe: got %s, %v", p, shim)
+	}
+	if p, shim := resolve("claude", "linux", path, look, has); p != "claude" || shim {
+		t.Fatalf("linux: got %s, %v", p, shim)
+	}
+	if p, _ := resolve(`C:\x\claude.cmd`, "windows", path, look, has); p != `C:\x\claude.cmd` {
+		t.Fatalf("explicit path: got %s", p)
 	}
 }
