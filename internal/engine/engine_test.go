@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -156,6 +158,32 @@ func TestArgs(t *testing.T) {
 	a = (&Antigravity{}).args(Request{Prompt: "p"})
 	if got := strings.Join(a, " "); !strings.Contains(got, "--mode plan") || strings.Contains(got, "--settings") {
 		t.Errorf("agy read-only args: %s", got)
+	}
+	if got := strings.Join((&Claude{}).args(Request{Prompt: "the prompt"}), " "); strings.Contains(got, "the prompt") {
+		t.Errorf("claude's prompt belongs on stdin, not the command line: %s", got)
+	}
+}
+
+// A prompt too long for a Windows command line reaches agy through a file it may read.
+func TestLongAgyPromptGoesToAFile(t *testing.T) {
+	p, extra, cleanup, err := promptArgs(Request{Prompt: "short"})
+	if err != nil || p != "short" || len(extra) != 0 {
+		t.Fatalf("short prompt: %q %v %v", p, extra, err)
+	}
+	cleanup()
+
+	long := strings.Repeat("diff line\n", maxArgPrompt/5)
+	p, extra, cleanup, err = promptArgs(Request{Prompt: long})
+	if err != nil || len(p) > 1000 || len(extra) != 2 || extra[0] != "--add-dir" {
+		t.Fatalf("long prompt: %q %v %v", p, extra, err)
+	}
+	file := filepath.Join(extra[1], "prompt.md")
+	if b, err := os.ReadFile(file); err != nil || string(b) != long || !strings.Contains(p, filepath.ToSlash(file)) {
+		t.Fatalf("prompt file: %v", err)
+	}
+	cleanup()
+	if _, err := os.Stat(extra[1]); !os.IsNotExist(err) {
+		t.Fatal("the prompt file outlived the run")
 	}
 }
 

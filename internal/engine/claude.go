@@ -18,7 +18,8 @@ var claudeReadTools = []string{"Read", "Grep", "Glob"}
 var claudeEditTools = []string{"Read", "Grep", "Glob", "Write", "Edit"}
 
 func (c *Claude) args(req Request) []string {
-	args := []string{"-p", req.Prompt, "--output-format", "json"}
+	// The prompt goes on stdin (see Run), so its size and newlines never meet a command line.
+	args := []string{"-p", "--output-format", "json"}
 	tools := claudeReadTools
 	if req.Mode == Edit {
 		tools = claudeEditTools
@@ -92,7 +93,9 @@ func (c *Claude) Run(ctx context.Context, req Request) (*Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout(req.Timeout))
 	defer cancel()
 	start := time.Now()
-	out, err := runJSON(command(ctx, req.Dir, c.Bin, c.args(req)...))
+	cmd := command(ctx, req.Dir, c.Bin, c.args(req)...)
+	cmd.Stdin = strings.NewReader(req.Prompt)
+	out, err := runJSON(cmd)
 	if err != nil && len(out) == 0 {
 		return nil, err
 	}

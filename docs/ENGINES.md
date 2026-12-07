@@ -110,6 +110,11 @@ both shapes were probed live before [check-after-edit](../specs/gumbo-check-hook
   `{}` means nothing to add.
 - Hooks run with the agent's PATH. On Windows from Git Bash, a `C:/...` entry in PATH splits at
   the colon; put tool folders on PATH in the platform's own form.
+- Long prompts. Windows caps a command line at 32,767 characters, so a review prompt holding a
+  large diff can't be an argument. Gumbo gives Claude Code its prompt on stdin (`claude -p` reads
+  it there). The Antigravity CLI (1.5.25) can't read a plain prompt from stdin (`-p -` is taken as
+  the prompt "-"), so a prompt over 16,000 characters goes in a temporary file, added with
+  `--add-dir`, that the agent is told to read. Verified live with a 40 KB diff review.
 
 **Requirements this turned up for the dispatcher:**
 
