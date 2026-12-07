@@ -27,7 +27,7 @@ into a factory.
 | **lagniappe** | Spec + diff → approve or veto, judged by a *different* model family | The scope gate: *no lagniappe* | v0 in `gumbo lagniappe` |
 | **harness kit** | One set of agent rules and skills that works in Claude Code and Antigravity; hooks that block test-skipping and lint overrides | The repo setup every project gets | Started: `no-verify` guard; `check-after-edit` runs a project's checks after each edit |
 | **quota ledger** | "How much of my plan am I using, and on what?" | Cost per merged change, in quota | v0: `gumbo budget`, `gumbo ledger`, `gumbo statusline` |
-| **dispatcher** | Approved issue → isolated worktree → bounded agent run → checks → PR with evidence | The assembly line | v0 in `gumbo dispatch`: a local branch with evidence; `--pr` opens a draft PR and caps CI rounds at 2 |
+| **dispatcher** | Approved issue → isolated worktree → bounded agent run → checks → PR with evidence | The assembly line | v0: `gumbo intake` takes an approved issue; `gumbo dispatch` builds its spec task by task, opens a PR and caps CI rounds at 2 |
 | **holdout runner** | Tests the agent never sees, run against the build | The defence against agents gaming visible tests | Later |
 
 Lowercase names are working names. The CLI for Roux is `roux`.

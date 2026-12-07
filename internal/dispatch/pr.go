@@ -71,6 +71,9 @@ func prSetup(ctx context.Context, c Config) (string, string) {
 	if err := c.Forge.LoggedIn(ctx, c.Repo); err != nil {
 		return "", "--pr needs gh installed and logged in: " + err.Error()
 	}
+	if c.PRBase != "" {
+		return c.PRBase, ""
+	}
 	if c.Base != "" {
 		if _, err := git(ctx, c.Repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+c.Base); err == nil {
 			return c.Base, ""
