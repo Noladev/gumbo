@@ -62,7 +62,7 @@ func TestNoVerifyGuard(t *testing.T) {
 	if !ok {
 		t.Fatal("no-verify guard not registered")
 	}
-	for payload, deny := range map[string]bool{claudeShell: true, claudeSafe: false, agyShell: true, agySafe: false, agyEdit: false} {
+	for payload, deny := range map[string]bool{claudeShell: true, claudePowerShell: true, claudeSafe: false, agyShell: true, agySafe: false, agyEdit: false} {
 		ev, _ := Parse([]byte(payload), "")
 		if got := g.Check(ev).Deny; got != deny {
 			t.Fatalf("%s: deny = %v, want %v", ev.Command, got, deny)
@@ -111,3 +111,6 @@ func TestDenyOnlyForPreToolUse(t *testing.T) {
 		t.Fatal("deny on Stop should be rejected")
 	}
 }
+
+// Claude Code on Windows runs shell commands through its PowerShell tool.
+const claudePowerShell = `{"session_id":"s","cwd":"C:\r","hook_event_name":"PreToolUse","tool_name":"PowerShell","tool_input":{"command":"git commit --no-verify -m x"}}`

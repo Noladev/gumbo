@@ -45,7 +45,7 @@ func TestBuildEmitsBothHosts(t *testing.T) {
 		Hooks map[string][]matcherGroup `json:"hooks"`
 	}
 	json.Unmarshal(files[".claude-plugin/hooks.json"], &claude)
-	if g := claude.Hooks["PreToolUse"]; len(g) != 1 || g[0].Matcher != "Bash" || !strings.Contains(g[0].Hooks[0].Command, "--host claude-code") {
+	if g := claude.Hooks["PreToolUse"]; len(g) != 1 || g[0].Matcher != "Bash|PowerShell" || !strings.Contains(g[0].Hooks[0].Command, "--host claude-code") {
 		t.Fatalf("claude hooks: %s", files[".claude-plugin/hooks.json"])
 	}
 

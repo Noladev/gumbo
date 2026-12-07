@@ -46,7 +46,7 @@ const (
 // for hook matchers, so generated plugins and the adapter can't disagree.
 var Tools = map[Host]map[Kind][]string{
 	ClaudeCode: {
-		Shell: {"Bash"},
+		Shell: {"Bash", "PowerShell"}, // PowerShell: Claude Code's shell tool on Windows
 		Read:  {"Read", "Grep", "Glob"},
 		Write: {"Write"},
 		Edit:  {"Edit", "MultiEdit", "NotebookEdit"},
