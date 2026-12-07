@@ -38,7 +38,10 @@ Usage:
                                                       exit 0 approve, 1 veto (errors veto too),
                                                       2 not started (budget below --min-remaining)
   gumbo dispatch --spec FILE --author ID --judge ID [--base REF] [--max-minutes 30] [--min-remaining PCT]
+                 [--pr [--ci-minutes 30]]
                                                       build a spec on a fresh branch; checks, review, one retry;
+                                                      --pr pushes, opens a draft pull request and sends CI
+                                                      failures back to the author at most twice;
                                                       exit 0 ready, 1 not ready, 2 not started
   gumbo statusline                                    Claude Code status line that records its allowance
   gumbo budget                                        remaining allowance per engine, pool and window
@@ -403,11 +406,16 @@ func runDispatch(args []string, w io.Writer) (int, error) {
 	maxMinutes := fs.Int("max-minutes", 30, "time limit for each author run")
 	minRemaining := fs.Float64("min-remaining", 0, "don't start if any allowance window has less than this percentage left")
 	model := fs.String("model", "", "author model (the engine's default otherwise)")
+	pr := fs.Bool("pr", false, "when ready, push the branch, open a draft pull request and wait for CI")
+	ciMinutes := fs.Int("ci-minutes", 30, "longest wait for CI after each push (with --pr)")
 	if err := fs.Parse(args); err != nil {
 		return 0, err
 	}
 	if *specPath == "" || *author == "" || *judge == "" {
 		return 0, fmt.Errorf("dispatch: --spec, --author and --judge are required")
+	}
+	if *ciMinutes <= 0 {
+		return 0, fmt.Errorf("dispatch: --ci-minutes must be above 0")
 	}
 	if *minRemaining < 0 || *minRemaining > 100 {
 		return 0, fmt.Errorf("dispatch: --min-remaining must be between 0 and 100")
@@ -434,6 +442,7 @@ func runDispatch(args []string, w io.Writer) (int, error) {
 	r, err := dispatch.Run(context.Background(), dispatch.Config{
 		Repo: repo, SpecPath: filepath.ToSlash(spec), Author: a, Judge: j, Base: *base,
 		MaxMinutes: *maxMinutes, MinRemaining: *minRemaining, Model: *model, Log: w,
+		PR: *pr, Forge: dispatch.GitHub{}, CIMinutes: *ciMinutes,
 	})
 	if err != nil {
 		return 0, err
@@ -447,5 +456,12 @@ func runDispatch(args []string, w io.Writer) (int, error) {
 	}
 	state := map[int]string{dispatch.Ready: "READY", dispatch.NotReady: "NOT READY"}[r.Code]
 	fmt.Fprintf(w, "%s: branch %s (worktree %s)\nevidence: %s\n", state, r.Branch, filepath.ToSlash(r.Worktree), filepath.ToSlash(r.Evidence))
+	if r.PR != "" {
+		draft := " (draft)"
+		if r.PRReady {
+			draft = " (ready for review)"
+		}
+		fmt.Fprintf(w, "pull request: %s%s\n", r.PR, draft)
+	}
 	return r.Code, nil
 }

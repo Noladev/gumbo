@@ -144,8 +144,12 @@ receipt) per attempt. Dry run: Claude Code built a small spec in a scratch repo 
 Antigravity approved it. That run found a Windows bug: the `claude` command resolved to npm's
 `claude.cmd` shim, and cmd.exe ends a batch file's command line at the first newline, so a
 multi-line prompt silently lost `--output-format json`. Engines now prefer a real `.exe` on PATH
-and refuse multi-line arguments to a shim. **Open:** opening the PR and the CI round cap;
-splitting a spec into tasks; the cheaper-model experiment.
+and refuse multi-line arguments to a shim. With `--pr` (SPEC-gumbo-dispatch-pr), a ready dispatch
+pushes its own branch, opens a draft pull request with the evidence as its description, waits for
+CI, sends failing jobs' logs back to the author for at most two CI rounds, and marks the pull
+request ready only when CI passes; it never merges. Tested against a local bare remote and a fake
+`gh`; not yet run against a real GitHub repository. **Open:** a live `--pr` run; splitting a spec
+into tasks; the cheaper-model experiment.
 
 ## M5. Executable all the way
 

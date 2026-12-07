@@ -22,7 +22,7 @@ comes from a check Gumbo ran itself, not from the agent's word. The spec is a fi
 
 ## Not in scope
 
-- Pushing, opening or updating a pull request, and the CI round cap. v0 stops at a local branch.
+- Pushing, pull requests and CI rounds, which SPEC-gumbo-dispatch-pr adds behind `--pr`.
 - Picking up issues, schedules or any trigger other than a person running the command.
 - Splitting a spec into tasks. v0 builds the whole spec as one task.
 - Cheaper models for leaf tasks; that experiment needs tasks first.
@@ -48,7 +48,7 @@ comes from a check Gumbo ran itself, not from the agent's word. The spec is a fi
 - **REQ-DSP-010**: When an author run ends, however it ended, the dispatcher shall commit any changes in the worktree to the branch.
 - **REQ-DSP-009**: If, after that commit, `.gumbo/checks` in the worktree no longer has the recorded hash, then the dispatcher shall reject the attempt as invalid and stop, running no checks, review or retry.
 - **REQ-DSP-011**: While the checks still have the recorded hash, the dispatcher shall run every check in the worktree itself after the commit and keep each one's command, exit status, duration and output.
-- **REQ-DSP-012**: When the author run succeeded and every check passes, the dispatcher shall have the judge engine review the branch's change since the base against the spec, read-only, like `gumbo lagniappe --base`.
+- **REQ-DSP-012**: When the author run succeeded and every check passes, the dispatcher shall have the judge engine review the branch's change since the base against the spec, read-only.
 - **REQ-DSP-013**: If the author run errors or times out, a check fails, or the judge vetoes or fails to give a valid verdict, then the dispatcher shall run one more attempt on the same branch, handled the same way with what went wrong in the author's prompt, and no more.
 
 ### Evidence
@@ -57,7 +57,7 @@ comes from a check Gumbo ran itself, not from the agent's word. The spec is a fi
 - **REQ-DSP-015**: When a dispatch that started ends, Gumbo shall write `evidence.md` in `.gumbo/runs/<run id>/`, naming the spec, base, branch, worktree, each attempt's results, and the run record IDs, and print its path.
 - **REQ-DSP-016**: When a dispatch that started ends, the dispatch command shall exit with status 0 if the last attempt's checks all passed and the judge approved, and 1 otherwise.
 - **REQ-DSP-017**: The dispatcher shall leave the worktree and branch in place.
-- **REQ-DSP-018**: The dispatcher shall never push.
+- **REQ-DSP-018**: The dispatcher shall push only when given `--pr`.
 - **REQ-DSP-019**: The dispatcher shall never change the person's own checkout (its branch, index or files) outside `.gumbo/`.
 - **REQ-DSP-021**: The dispatcher shall keep its files in `.gumbo/` out of git status, except `.gumbo/checks`, with an ignore file inside `.gumbo/`.
 
@@ -101,3 +101,5 @@ Ruled 2026-12-07 by delegate, under the owner's standing instruction to rule fac
 cross-family lagniappe review approves. Antigravity vetoed three drafts (scope creep, a
 contradiction in exit statuses, bundled requirements, and ordering between the lock, the commit
 and the checks) and approved the fourth with notes only.
+
+Amended 2026-12-07 for SPEC-gumbo-dispatch-pr: REQ-DSP-018 now allows pushing under `--pr`.
