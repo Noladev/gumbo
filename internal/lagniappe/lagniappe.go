@@ -36,6 +36,9 @@ type Input struct {
 	Dir      string // the workspace the judge may read
 	Model    string
 	Timeout  time.Duration
+	// MinRemaining, when above 0, refuses to start if any allowance window the engine reports
+	// has less than this percentage left (REQ-BUD-004).
+	MinRemaining float64
 }
 
 // Outcome is the judgement plus the run record that documents it.
@@ -43,6 +46,8 @@ type Outcome struct {
 	Approved bool
 	Reasons  []string // blocking problems
 	Notes    []string // non-blocking suggestions
+	Blocked  string   // why the run wasn't started (the budget guard), or ""
+	Notices  []string // things the operator should know that aren't about the spec
 	Record   *record.Record
 }
 
@@ -146,6 +151,7 @@ func Judge(ctx context.Context, eng engine.Engine, info engine.Info, in Input) O
 		Engine:    record.Engine{ID: eng.ID(), Version: info.Version, Model: in.Model},
 		Subject:   &record.Subject{Spec: in.SpecPath},
 	}
+	var notices []string
 	finish := func(status, summary string, approved bool, reasons []string) Outcome {
 		rec.EndedAt = time.Now().UTC()
 		rec.Result = record.Result{Status: status, Summary: summary}
@@ -154,16 +160,38 @@ func Judge(ctx context.Context, eng engine.Engine, info engine.Info, in Input) O
 			d = "approve"
 		}
 		rec.Verdict = &record.Verdict{Decision: d, Reasons: reasons}
-		return Outcome{Approved: approved, Reasons: reasons, Record: rec}
+		return Outcome{Approved: approved, Reasons: reasons, Notices: notices, Record: rec}
 	}
 
 	if info.Problem != "" {
 		return finish("error", info.Problem, false, []string{"lagniappe couldn't run: " + info.Problem})
 	}
+
+	// Budget before the run, and the guard (REQ-BUD-003, REQ-BUD-004, REQ-BUD-005).
+	before, berr := eng.Budget(ctx)
+	if in.MinRemaining > 0 {
+		if berr != nil || before == nil {
+			why := "the engine doesn't report it"
+			if berr != nil {
+				why = berr.Error()
+			}
+			notices = append(notices, fmt.Sprintf("couldn't check the budget (%s), so --min-remaining wasn't applied", why))
+		} else if low := Low(before, in.MinRemaining); low != "" {
+			out := finish("skipped", "not started: "+low, false, nil)
+			rec.Verdict = nil
+			out.Blocked = low
+			out.Record.Budget = &record.Budget{Before: entries(before)}
+			return out
+		}
+	}
+
 	res, err := eng.Run(ctx, engine.Request{
 		Prompt: Prompt(in), Dir: in.Dir, Mode: engine.ReadOnly,
 		Schema: json.RawMessage(Schema), Model: in.Model, Timeout: in.Timeout,
 	})
+	if after, aerr := eng.Budget(ctx); berr == nil && aerr == nil && (before != nil || after != nil) {
+		rec.Budget = &record.Budget{Before: entries(before), After: entries(after)}
+	}
 	if res != nil {
 		rec.Usage = &record.Usage{DurationSeconds: res.Duration.Seconds(), Turns: res.Turns,
 			InputTokens: res.InputTokens, OutputTokens: res.OutputTokens}
@@ -185,6 +213,31 @@ func Judge(ctx context.Context, eng engine.Engine, info engine.Info, in Input) O
 		out = finish("vetoed", fmt.Sprintf("%d blocking reasons; %d notes", len(v.Reasons), len(v.Notes)), false, v.Reasons)
 	}
 	out.Notes = v.Notes
+	return out
+}
+
+// Low names the first window with less than min percent left, or returns "" (REQ-BUD-004).
+func Low(ws []engine.Window, min float64) string {
+	for _, w := range ws {
+		if w.RemainingPct < min {
+			return fmt.Sprintf("%s %s window has %.0f%% left, below --min-remaining %g", w.Pool, w.Window, w.RemainingPct, min)
+		}
+	}
+	return ""
+}
+
+// entries converts engine windows to run-record budget entries.
+func entries(ws []engine.Window) []record.BudgetEntry {
+	var out []record.BudgetEntry
+	for _, w := range ws {
+		pct := w.RemainingPct
+		e := record.BudgetEntry{Pool: w.Pool, Window: w.Window, RemainingPct: &pct}
+		if !w.ResetsAt.IsZero() {
+			t := w.ResetsAt.UTC()
+			e.ResetsAt = &t
+		}
+		out = append(out, e)
+	}
 	return out
 }
 

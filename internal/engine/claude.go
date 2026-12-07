@@ -138,6 +138,10 @@ func parseClaudeAuth(out []byte, now time.Time) Info {
 	return info
 }
 
+// Budget is unknown for Claude Code: no command reports the remaining allowance; only the
+// statusline sees it (REQ-BUD-002).
+func (c *Claude) Budget(context.Context) ([]Window, error) { return nil, nil }
+
 func (c *Claude) Describe(ctx context.Context) Info {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()

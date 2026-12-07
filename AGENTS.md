@@ -14,11 +14,15 @@ for the engine and platform rules, [docs/ROADMAP.md](docs/ROADMAP.md) for what's
 - Which engines are ready: `go run ./cmd/gumbo engines`
 - Scope-judge a spec with the other family: `go run ./cmd/gumbo lagniappe --engine antigravity --spec <file>`
   (run records go to `.gumbo/runs/`, which is git-ignored: they hold usage numbers)
+- Remaining allowance per engine: `go run ./cmd/gumbo budget`
+- What runs cost, per engine and spec: `go run ./cmd/gumbo ledger --since 168h`
+- Specs (Roux format) and their test trace: `go run github.com/Noladev/firstroux/cmd/roux@<commit in ci.yml> check --trace .`
 
 ## Layout
 
 - `cmd/gumbo/`: the `gumbo` CLI.
-- `internal/`: packages behind the CLI (`engine`, `hook`, `lagniappe`, `pack`, `record`).
+- `internal/`: packages behind the CLI (`engine`, `hook`, `lagniappe`, `ledger`, `pack`, `record`).
+- `specs/`: Gumbo's own specs, in Roux's format. Tests name the requirements they cover.
 - `plugin/`: **the one source** for the Gumbo plugin (manifest, skills, hook definitions).
 - `plugins/gumbo/`: **generated** plugin for Claude Code and Antigravity. Never edit by hand; edit
   `plugin/` and run `pack`.
