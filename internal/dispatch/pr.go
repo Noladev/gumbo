@@ -119,7 +119,7 @@ func publish(ctx context.Context, c Config, r *Result, spec string, checks []str
 		}
 
 		// A CI round (REQ-DPR-009), handled like a dispatch attempt but never retried.
-		a := attempt(ctx, c, r, len(r.Attempts)+1, spec, checks, ciFeedback(ctx, c, r, w, round+1))
+		a := attempt(ctx, c, r, len(r.Attempts)+1, spec, checks, ciFeedback(ctx, c, r, w, round+1), unit{base: r.Base})
 		a.CIRound = round + 1
 		r.Attempts = append(r.Attempts, a)
 		if err := saveRecords(r.RunDir, a); err != nil {
