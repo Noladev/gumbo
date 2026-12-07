@@ -55,6 +55,8 @@ type Config struct {
 
 	// Pull requests (SPEC-gumbo-dispatch-pr).
 	PR        bool
+	PRBase    string // the branch the pull request goes into; "" means --base or the current branch
+	Issue     int    // the issue this dispatch works, linked with "Closes #N" (SPEC-gumbo-intake)
 	Forge     Forge
 	CIMinutes int           // the longest wait for CI after a push; 0 means 30
 	CIGrace   time.Duration // no check by then means no CI; 0 means 2 minutes
@@ -625,6 +627,10 @@ func Evidence(c Config, r *Result) string {
 	fmt.Fprintf(&b, "- Author: %s; judge: %s\n- Checks locked: `%s` (SHA-256 `%s`)\n", c.Author.ID(), c.Judge.ID(), ChecksFile, r.Hash)
 	if r.PR != "" {
 		fmt.Fprintf(&b, "- Pull request: %s into `%s`\n", r.PR, r.PRBase)
+	}
+	if c.Issue > 0 {
+		// GitHub closes the issue when the pull request merges (REQ-INT-008).
+		fmt.Fprintf(&b, "- Closes #%d\n", c.Issue)
 	}
 	for _, n := range r.Notices {
 		fmt.Fprintf(&b, "- Note: %s\n", n)

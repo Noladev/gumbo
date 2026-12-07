@@ -17,6 +17,7 @@ import (
 	"github.com/Noladev/gumbo/internal/dispatch"
 	"github.com/Noladev/gumbo/internal/engine"
 	"github.com/Noladev/gumbo/internal/hook"
+	"github.com/Noladev/gumbo/internal/intake"
 	"github.com/Noladev/gumbo/internal/lagniappe"
 	"github.com/Noladev/gumbo/internal/ledger"
 	"github.com/Noladev/gumbo/internal/pack"
@@ -43,6 +44,11 @@ Usage:
                                                       --pr pushes, opens a draft pull request and sends CI
                                                       failures back to the author at most twice;
                                                       exit 0 ready, 1 not ready, 2 not started
+  gumbo intake --author ID --judge ID [--label approved] [--limit 1] [--max-minutes 30]
+               [--min-remaining PCT] [--ci-minutes 30] [--model M]
+                                                      dispatch the oldest approved issue naming a spec, with --pr,
+                                                      and report back on it; exit 0 ok, 1 an issue failed,
+                                                      2 not started
   gumbo statusline                                    Claude Code status line that records its allowance
   gumbo budget                                        remaining allowance per engine, pool and window
   gumbo ledger [--runs DIR] [--since 168h]            what runs cost, per engine and per spec
@@ -59,6 +65,12 @@ func main() {
 	case "dispatch":
 		var code int
 		code, err = runDispatch(os.Args[2:], os.Stdout)
+		if err == nil {
+			os.Exit(code)
+		}
+	case "intake":
+		var code int
+		code, err = runIntake(os.Args[2:], os.Stdout)
 		if err == nil {
 			os.Exit(code)
 		}
@@ -464,4 +476,46 @@ func runDispatch(args []string, w io.Writer) (int, error) {
 		fmt.Fprintf(w, "pull request: %s%s\n", r.PR, draft)
 	}
 	return r.Code, nil
+}
+
+// runIntake dispatches approved issues (SPEC-gumbo-intake).
+func runIntake(args []string, w io.Writer) (int, error) {
+	fs := flag.NewFlagSet("intake", flag.ContinueOnError)
+	author := fs.String("author", "", "engine that builds: claude-code or antigravity")
+	judge := fs.String("judge", "", "engine that reviews; must differ from --author")
+	label := fs.String("label", "approved", "the label that approves an issue")
+	limit := fs.Int("limit", 1, "most issues to take, one at a time")
+	maxMinutes := fs.Int("max-minutes", 30, "time limit for each author run")
+	minRemaining := fs.Float64("min-remaining", 0, "don't start a dispatch if any allowance window has less than this percentage left")
+	ciMinutes := fs.Int("ci-minutes", 30, "longest wait for CI after each push")
+	model := fs.String("model", "", "author model (the engine's default otherwise)")
+	if err := fs.Parse(args); err != nil {
+		return 0, err
+	}
+	if *author == "" || *judge == "" {
+		return 0, fmt.Errorf("intake: --author and --judge are required")
+	}
+	if *limit < 1 || *ciMinutes <= 0 || *minRemaining < 0 || *minRemaining > 100 {
+		return 0, fmt.Errorf("intake: --limit and --ci-minutes must be above 0, and --min-remaining between 0 and 100")
+	}
+	a, err := getEngine(*author)
+	if err != nil {
+		return 0, err
+	}
+	j, err := getEngine(*judge)
+	if err != nil {
+		return 0, err
+	}
+	top, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		return 0, fmt.Errorf("intake: run it inside a git repository: %v", err)
+	}
+	repo := filepath.FromSlash(strings.TrimSpace(string(top)))
+	return intake.Run(context.Background(), intake.Config{
+		Repo: repo, Label: *label, Limit: *limit, Tracker: intake.GitHub{}, Dispatch: dispatch.Run, Log: w,
+		Template: dispatch.Config{
+			Author: a, Judge: j, MaxMinutes: *maxMinutes, MinRemaining: *minRemaining, Model: *model,
+			Forge: dispatch.GitHub{}, CIMinutes: *ciMinutes, Log: w,
+		},
+	})
 }
