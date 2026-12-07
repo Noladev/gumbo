@@ -90,6 +90,25 @@ approved both specs. **Open:** diff review on a real change; verdicts on PRs.
   the project's own checks (for example `roux check`) → lagniappe → PR with evidence (spec link,
   checks, verdict, run record). The dispatcher takes the spec as a file in any format.
 - Human-triggered only. Retry cap of 1, CI round cap of 2.
+- **Locked checks.** The dispatcher records a hash of the check commands when a run starts, and
+  rejects a result if they changed, so an agent can't redefine what "passing" means.
+- **A receipt per task.** Every task the author completes gets its own run record, holding the
+  results of its checks. The PR's evidence is the set of receipts, not the agent's word.
+
+**Experiment: cheaper models for leaf tasks.** Plan and split the work with a strong model, then
+build each small task with a cheaper one, with lagniappe and the locked checks as the quality gate.
+For us the cost is subscription usage, not money per token, and plans meter models differently
+(stronger models have tighter limits; Antigravity keeps separate pools per model family), so this
+could stretch both subscriptions further. Measure it with the quota ledger (M3): usage, wall time,
+rework and lagniappe vetoes per task, cheaper model against strong model on comparable tasks.
+Adopt it only if the numbers hold.
+
+Inspired by Ali Afshar's
+[spex](https://virc.how/posts/slowing-down-to-speed-up-spex-formal-specs-and-cheaper-models/)
+(2026), a private tool that plans with a strong model and runs single-commit leaf tasks on a cheap
+one, each needing a passing test-and-lint receipt and a hash-locked command file. Its savings
+figures come from a cost model with assumed inputs, not measured runs, hence an experiment
+rather than a design choice.
 
 **Done when:** a small approved issue in one of our repos becomes a reviewable PR without us
 steering the agent.
