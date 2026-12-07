@@ -52,12 +52,20 @@ type Config struct {
 	JudgeTimeout time.Duration // 0 means 10 minutes
 	Model        string        // optional author model
 	Log          io.Writer     // progress for the person; may be nil
+
+	// Pull requests (SPEC-gumbo-dispatch-pr).
+	PR        bool
+	Forge     Forge
+	CIMinutes int           // the longest wait for CI after a push; 0 means 30
+	CIGrace   time.Duration // no check by then means no CI; 0 means 2 minutes
+	CIPoll    time.Duration // 0 means 15 seconds
 }
 
 // Attempt is one author run and what followed it.
 type Attempt struct {
 	N        int
 	Status   string // approved, vetoed, failed, invalid
+	CIRound  int    // 0, or the CI round this attempt answered
 	Problem  string // why it failed, for the evidence and the retry prompt
 	Checks   []record.CheckResult
 	Outputs  []string // each check's output, parallel to Checks
@@ -79,6 +87,10 @@ type Result struct {
 	Hash     string
 	Notices  []string
 	Attempts []*Attempt
+	PRBase   string // the branch a pull request goes into
+	PR       string // the pull request's URL
+	PRReady  bool   // marked ready for review
+	CI       []*CIWait
 }
 
 // Run performs a dispatch. An error means something broke in Gumbo or git, not that the
@@ -95,6 +107,15 @@ func Run(ctx context.Context, c Config) (*Result, error) {
 	}
 	if c.Log == nil {
 		c.Log = io.Discard
+	}
+	if c.CIMinutes <= 0 {
+		c.CIMinutes = 30
+	}
+	if c.CIGrace <= 0 {
+		c.CIGrace = 2 * time.Minute
+	}
+	if c.CIPoll <= 0 {
+		c.CIPoll = 15 * time.Second
 	}
 	r := &Result{}
 	refuse := func(format string, args ...any) (*Result, error) {
@@ -127,6 +148,12 @@ func Run(ctx context.Context, c Config) (*Result, error) {
 	spec, err := git(ctx, c.Repo, "show", r.Base+":"+filepath.ToSlash(c.SpecPath))
 	if err != nil {
 		return refuse("spec %s isn't committed at the base", c.SpecPath)
+	}
+	if c.PR {
+		var why string
+		if r.PRBase, why = prSetup(ctx, c); why != "" {
+			return refuse("%s", why)
+		}
 	}
 
 	// Allowance (REQ-DSP-004).
@@ -164,12 +191,8 @@ func Run(ctx context.Context, c Config) (*Result, error) {
 	for n := 1; n <= MaxAttempts; n++ {
 		a := attempt(ctx, c, r, n, string(spec), checks, feedback)
 		r.Attempts = append(r.Attempts, a)
-		for _, rec := range []*record.Record{a.Record, a.JudgeRec} {
-			if rec != nil {
-				if err := writeRecord(r.RunDir, rec); err != nil {
-					return nil, err
-				}
-			}
+		if err := saveRecords(r.RunDir, a); err != nil {
+			return nil, err
 		}
 		fmt.Fprintf(c.Log, "attempt %d: %s %s\n", n, a.Status, a.Problem)
 		if a.Status == "approved" || a.Status == "invalid" {
@@ -183,10 +206,34 @@ func Run(ctx context.Context, c Config) (*Result, error) {
 		r.Code = Ready
 	}
 	r.Evidence = filepath.Join(r.RunDir, "evidence.md")
-	if err := os.WriteFile(r.Evidence, []byte(Evidence(c, r)), 0o644); err != nil {
+	if r.Code == Ready && c.PR {
+		code, err := publish(ctx, c, r, string(spec), checks)
+		if err != nil {
+			return nil, err
+		}
+		r.Code = code
+	}
+	if err := writeEvidence(c, r); err != nil {
 		return nil, err
 	}
+	if r.PR != "" {
+		// The description always ends as the final evidence (REQ-DPR-012).
+		if err := c.Forge.SetBody(ctx, r.Worktree, r.PR, r.Evidence); err != nil {
+			fmt.Fprintf(c.Log, "note: updating the pull request's description failed: %v\n", err)
+		}
+	}
 	return r, nil
+}
+
+func saveRecords(dir string, a *Attempt) error {
+	for _, rec := range []*record.Record{a.Record, a.JudgeRec} {
+		if rec != nil {
+			if err := writeRecord(dir, rec); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func attempt(ctx context.Context, c Config, r *Result, n int, spec string, checks []string, feedback string) *Attempt {
@@ -321,7 +368,7 @@ The spec is %s. Its text:
 </spec>
 `, ChecksFile, filepath.ToSlash(specPath), spec)
 	if feedback != "" {
-		fmt.Fprintf(&b, "\nThis is your second and last attempt. Your first attempt is already committed on this branch. What went wrong:\n\n%s\n", feedback)
+		fmt.Fprintf(&b, "\n%s", feedback)
 	}
 	return b.String()
 }
@@ -330,6 +377,7 @@ const maxOutput = 4000
 
 func retryFeedback(a *Attempt) string {
 	var b strings.Builder
+	b.WriteString("This is your second and last attempt. Your first attempt is already committed on this branch. What went wrong:\n\n")
 	b.WriteString(a.Problem + "\n")
 	for i, res := range a.Checks {
 		if res.ExitCode != 0 {
@@ -451,17 +499,29 @@ func entries(ws []engine.Window) []record.BudgetEntry {
 func Evidence(c Config, r *Result) string {
 	var b strings.Builder
 	state := "NOT READY"
-	if r.Code == Ready {
+	switch {
+	case r.PRReady:
+		state = "READY, pull request ready for review"
+	case r.Code == Ready && r.PR == "":
 		state = "READY for a pull request"
+	case r.Code == Ready:
+		state = "READY, waiting for CI"
 	}
 	fmt.Fprintf(&b, "# Dispatch %s: %s\n\n", r.RunID, state)
 	fmt.Fprintf(&b, "- Spec: `%s`\n- Base: `%s`\n- Branch: `%s`\n- Worktree: `%s`\n", filepath.ToSlash(c.SpecPath), r.Base, r.Branch, filepath.ToSlash(r.Worktree))
 	fmt.Fprintf(&b, "- Author: %s; judge: %s\n- Checks locked: `%s` (SHA-256 `%s`)\n", c.Author.ID(), c.Judge.ID(), ChecksFile, r.Hash)
+	if r.PR != "" {
+		fmt.Fprintf(&b, "- Pull request: %s into `%s`\n", r.PR, r.PRBase)
+	}
 	for _, n := range r.Notices {
 		fmt.Fprintf(&b, "- Note: %s\n", n)
 	}
 	for _, a := range r.Attempts {
-		fmt.Fprintf(&b, "\n## Attempt %d: %s\n\n", a.N, a.Status)
+		if a.CIRound > 0 {
+			fmt.Fprintf(&b, "\n## Attempt %d (CI round %d): %s\n\n", a.N, a.CIRound, a.Status)
+		} else {
+			fmt.Fprintf(&b, "\n## Attempt %d: %s\n\n", a.N, a.Status)
+		}
 		if a.Problem != "" {
 			fmt.Fprintf(&b, "%s\n\n", a.Problem)
 		}
@@ -484,6 +544,22 @@ func Evidence(c Config, r *Result) string {
 			fmt.Fprintf(&b, ", `%s.json`", a.JudgeRec.ID)
 		}
 		b.WriteString("\n")
+	}
+	for i, w := range r.CI {
+		fmt.Fprintf(&b, "\n## CI after push %d: %s\n\n", i+1, w.Outcome)
+		if w.Note != "" {
+			fmt.Fprintf(&b, "%s\n\n", w.Note)
+		}
+		if len(w.Checks) > 0 {
+			b.WriteString("| CI check | Result |\n|---|---|\n")
+			for _, ch := range w.Checks {
+				name := strings.ReplaceAll(ch.Name, "|", `\|`)
+				if ch.Link != "" {
+					name = "[" + name + "](" + ch.Link + ")"
+				}
+				fmt.Fprintf(&b, "| %s | %s |\n", name, ch.Bucket)
+			}
+		}
 	}
 	return b.String()
 }
