@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -19,21 +20,27 @@ const MaxReport = 4000
 // under one of the given paths, and reports the output when the check fails. It never
 // parses the file: what "passing" means is the command's business.
 //
-//	gumbo hook check-after-edit --host H --paths specs,decisions [--timeout 20s] -- roux check
+//	gumbo hook check-after-edit --host H --paths specs,decisions [--only-if roux.yaml] [--timeout 20s] -- roux check
 func checkAfterEdit(ev *Event, args []string, stderr io.Writer) (string, error) {
 	fs := flag.NewFlagSet("check-after-edit", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	paths := fs.String("paths", "", "comma-separated directories, relative to the agent's working directory")
 	timeout := fs.Duration("timeout", 20*time.Second, "how long the check may run")
+	onlyIf := fs.String("only-if", "", "run only when this file exists in the agent's working directory")
 	if err := fs.Parse(args); err != nil {
 		return "", err
 	}
 	command := fs.Args()
 	if *paths == "" || len(command) == 0 {
-		return "", errors.New("usage: check-after-edit --paths DIR[,DIR] [--timeout D] -- COMMAND [ARGS]")
+		return "", errors.New("usage: check-after-edit --paths DIR[,DIR] [--only-if FILE] [--timeout D] -- COMMAND [ARGS]")
 	}
 	if ev.Kind != Write && ev.Kind != Edit || !under(ev.CWD, ev.Path, strings.Split(*paths, ",")) {
 		return "", nil
+	}
+	if *onlyIf != "" {
+		if _, err := os.Stat(filepath.Join(ev.CWD, *onlyIf)); err != nil {
+			return "", nil
+		}
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)

@@ -163,3 +163,16 @@ func TestCheckAfterEditCutsLongOutput(t *testing.T) {
 		t.Fatalf("silent failure: %q", out)
 	}
 }
+
+// SPEC-gumbo-check-hook SCN-007. Covers REQ-HKC-010.
+func TestCheckAfterEditOnlyIf(t *testing.T) {
+	cwd := t.TempDir()
+	args := helper(t, "fail", "--only-if", "roux.yaml")
+	if out, _ := after(t, written(ClaudeCode, cwd, "specs/a.md"), args); out != "" {
+		t.Fatalf("ran without roux.yaml: %q", out)
+	}
+	os.WriteFile(filepath.Join(cwd, "roux.yaml"), nil, 0o644)
+	if out, _ := after(t, written(ClaudeCode, cwd, "specs/a.md"), args); !strings.Contains(out, "1 problem") {
+		t.Fatalf("didn't run with roux.yaml: %q", out)
+	}
+}
