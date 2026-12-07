@@ -144,7 +144,7 @@ func TestBuildAfterToolGuardWithArgs(t *testing.T) {
 		  "keywords": ["k"], "guards": [{"name": "check-after-edit", "event": "PostToolUse", "timeout": 30,
 		  "args": `+args+`}]}`), 0o644)
 	}
-	guard(`["--paths", "specs,decisions", "--", "roux", "check"]`)
+	guard(`["--paths", "specs,decisions", "--only-if", "roux.yaml", "--", "roux", "check"]`)
 	files, err := Build(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -155,14 +155,14 @@ func TestBuildAfterToolGuardWithArgs(t *testing.T) {
 	json.Unmarshal(files[".claude-plugin/hooks.json"], &claude)
 	g := claude.Hooks["PostToolUse"]
 	if len(g) != 1 || g[0].Matcher != "Write|Edit|MultiEdit|NotebookEdit" ||
-		g[0].Hooks[0].Command != "gumbo hook check-after-edit --host claude-code --paths specs,decisions -- roux check" {
+		g[0].Hooks[0].Command != "gumbo hook check-after-edit --host claude-code --paths specs,decisions --only-if roux.yaml -- roux check" {
 		t.Fatalf("claude hooks: %s", files[".claude-plugin/hooks.json"])
 	}
 	var agy map[string]map[string][]matcherGroup
 	json.Unmarshal(files["hooks.json"], &agy)
 	a := agy["demo-check-after-edit"]["PostToolUse"]
 	if len(a) != 1 || a[0].Matcher != "write_file|edit_file" ||
-		a[0].Hooks[0].Command != "gumbo hook check-after-edit --host antigravity --paths specs,decisions -- roux check" {
+		a[0].Hooks[0].Command != "gumbo hook check-after-edit --host antigravity --paths specs,decisions --only-if roux.yaml -- roux check" {
 		t.Fatalf("antigravity hooks: %s", files["hooks.json"])
 	}
 

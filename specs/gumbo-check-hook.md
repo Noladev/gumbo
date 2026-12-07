@@ -16,7 +16,8 @@ at CI time. This spec adds a format-neutral guard, `check-after-edit`, that runs
 edit tool succeeds: when the edited file is under one of the paths it's given, it runs the command
 it's given and, if that command fails, shows its output to the agent in the host's own way. It
 also teaches `gumbo pack` to generate after-tool hooks with arguments, so the Roux plugin can ship
-the guard for `specs/` and `decisions/` running `roux check`. Gumbo never parses the spec; it only
+the guard for `specs/` and `decisions/` running `roux check`, in projects that opt in with a
+`roux.yaml`. Gumbo never parses the spec; it only
 runs the project's command.
 
 Host behavior was verified live (Claude Code 2.1.337, Antigravity CLI 1.5.25). Claude Code shows
@@ -38,6 +39,7 @@ place of the tool's result, which its hook input carries as `result`.
 - **REQ-HKC-001**: When a write or edit tool finishes and the edited file is inside one of the guard's `--paths` directories (comma-separated, relative to the agent's working directory), the `check-after-edit` guard shall run the command given after `--` in the agent's working directory.
 - **REQ-HKC-002**: When the edited file is outside every `--paths` directory, or the tool isn't a write or edit tool, the guard shall not run the command.
 - **REQ-HKC-003**: If the command exits with a non-zero status, then the guard shall report its combined output to the agent, cut to 4000 bytes with a note when longer, or the exit status when it printed nothing.
+- **REQ-HKC-010**: Where `--only-if FILE` is given and FILE doesn't exist in the agent's working directory, the guard shall not run the command, so a plugin installed for every project acts only in projects that opt in.
 - **REQ-HKC-004**: When the command exits with status zero, the guard shall report nothing to the agent.
 - **REQ-HKC-005**: If the command can't start or runs longer than its time limit (`--timeout`, 20 seconds unless given), then the guard shall report nothing to the agent and shall describe the failure on standard error.
 - **REQ-HKC-006**: The guard shall exit with status zero in every case, so a broken check never fails the agent's tool call.
@@ -80,6 +82,14 @@ Given the guard is set up for `specs`
 When a file under `src/` is written, or a spec is written and the command passes
 Then nothing is printed to Claude Code and `{}` to Antigravity, and the command didn't run for `src/`
 
+### SCN-007: Only projects that opt in
+
+Covers: REQ-HKC-010
+
+Given the guard has `--only-if roux.yaml` and the project has a `specs/` folder but no `roux.yaml`
+When a spec is written
+Then the command doesn't run; once `roux.yaml` exists, it does
+
 ### SCN-004: A broken check fails open
 
 Covers: REQ-HKC-005, REQ-HKC-006
@@ -100,11 +110,13 @@ Then the report is at most 4000 bytes of output plus a note that it was cut
 
 Covers: REQ-PCK-001, REQ-PCK-002, REQ-PCK-003
 
-Given `plugin.json` declares `check-after-edit` on PostToolUse with args `--paths specs,decisions -- roux check`
+Given `plugin.json` declares `check-after-edit` on PostToolUse with args `--paths specs,decisions --only-if roux.yaml -- roux check`
 When `gumbo pack` runs
-Then both hosts' hooks run `gumbo hook check-after-edit --host H --paths specs,decisions -- roux check` for write and edit tools only, and an argument containing `;` is refused
+Then both hosts' hooks run `gumbo hook check-after-edit --host H --paths specs,decisions --only-if roux.yaml -- roux check` for write and edit tools only, and an argument containing `;` is refused
 
 ## Ruling
 
 Ruled 2026-12-07 by delegate, under the owner's standing instruction to rule factory specs that a
 cross-family lagniappe review approves. Antigravity approved it with notes only.
+Amended the same day with REQ-HKC-010, found while installing the plugin for every project, and
+reviewed again.
