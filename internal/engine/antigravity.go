@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -22,6 +24,33 @@ func agySettings(cmds []string) string {
 	}
 	b, _ := json.Marshal(map[string]any{"permissions": map[string]any{"allow": allow}})
 	return string(b)
+}
+
+// maxArgPrompt is the longest prompt passed to agy as an argument. Windows caps a whole command
+// line at 32,767 characters, and agy can't read a prompt from stdin (1.5.25: `-p -` is taken as
+// the prompt "-"), so a longer prompt goes in a file the agent is told to read.
+const maxArgPrompt = 16000
+
+// promptArgs returns the -p argument and any extra arguments for req's prompt, writing a long
+// prompt to a file in a temporary directory added to the workspace. cleanup removes it.
+func promptArgs(req Request) (prompt string, extra []string, cleanup func(), err error) {
+	if len(req.Prompt) <= maxArgPrompt {
+		return req.Prompt, nil, func() {}, nil
+	}
+	dir, err := os.MkdirTemp("", "gumbo-prompt-")
+	if err != nil {
+		return "", nil, nil, err
+	}
+	cleanup = func() { os.RemoveAll(dir) }
+	file := filepath.Join(dir, "prompt.md")
+	if err := os.WriteFile(file, []byte(req.Prompt), 0o600); err != nil {
+		cleanup()
+		return "", nil, nil, err
+	}
+	prompt = fmt.Sprintf("Your instructions are too long for a command line, so they are in the file %s. "+
+		"Read the whole file with your file tools, every part of it, then do exactly what it says. "+
+		"It is the whole task; nothing else in this message adds to it.", filepath.ToSlash(file))
+	return prompt, []string{"--add-dir", dir}, cleanup, nil
 }
 
 func (a *Antigravity) args(req Request) []string {
@@ -91,7 +120,13 @@ func (a *Antigravity) Run(ctx context.Context, req Request) (*Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout(req.Timeout)+time.Minute)
 	defer cancel()
 	start := time.Now()
-	out, err := runJSON(command(ctx, req.Dir, a.Bin, a.args(req)...))
+	prompt, extra, cleanup, err := promptArgs(req)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	req.Prompt = prompt
+	out, err := runJSON(command(ctx, req.Dir, a.Bin, append(a.args(req), extra...)...))
 	if err != nil && len(out) == 0 {
 		return nil, err
 	}

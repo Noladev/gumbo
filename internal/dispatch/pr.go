@@ -160,11 +160,14 @@ func waitCI(ctx context.Context, c Config, r *Result, round int, sha string) *CI
 		if err != nil {
 			w.Note = "last error reading checks: " + err.Error()
 		} else {
-			w.Checks = cs
+			w.Checks, w.Note = cs, ""
 			if len(cs) > 0 && !anyBucket(cs, CIPending) {
+				// Strict: only pass and skipping count as passing.
 				w.Outcome = "passed"
-				if anyBucket(cs, CIFail) || anyBucket(cs, CICancel) {
-					w.Outcome = "failed"
+				for _, ch := range cs {
+					if ch.Bucket != CIPass && ch.Bucket != CISkip {
+						w.Outcome = "failed"
+					}
 				}
 				return w
 			}
@@ -201,7 +204,7 @@ func ciFeedback(ctx context.Context, c Config, r *Result, w *CIWait, round int) 
 	var b strings.Builder
 	fmt.Fprintf(&b, "Your change is pushed, and CI failed on its pull request. This is CI round %d of %d, with no retry. Your earlier work is committed on this branch; fix what CI reports.\n", round, MaxCIRounds)
 	for _, ch := range w.Checks {
-		if ch.Bucket != CIFail && ch.Bucket != CICancel {
+		if ch.Bucket == CIPass || ch.Bucket == CISkip {
 			continue
 		}
 		log, err := c.Forge.FailedLog(ctx, r.Worktree, ch)
@@ -217,14 +220,10 @@ func ciFeedback(ctx context.Context, c Config, r *Result, w *CIWait, round int) 
 }
 
 // GitHub is the Forge for github.com, through the person's own gh login.
-type GitHub struct{ Bin string }
+type GitHub struct{}
 
 func (g GitHub) gh(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	bin := g.Bin
-	if bin == "" {
-		bin = "gh"
-	}
-	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd := exec.CommandContext(ctx, "gh", args...)
 	cmd.Dir = dir
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

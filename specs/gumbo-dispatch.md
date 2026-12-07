@@ -102,4 +102,4 @@ cross-family lagniappe review approves. Antigravity vetoed three drafts (scope c
 contradiction in exit statuses, bundled requirements, and ordering between the lock, the commit
 and the checks) and approved the fourth with notes only.
 
-Amended 2026-12-07 for SPEC-gumbo-dispatch-pr: REQ-DSP-018 now allows pushing under `--pr`.
+Amended 2026-12-07 for SPEC-gumbo-dispatch-pr: REQ-DSP-018 now allows pushing under `--pr`, and REQ-DSP-012 drops its `gumbo lagniappe` example to stay within the size limit.
