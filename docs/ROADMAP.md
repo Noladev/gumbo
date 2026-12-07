@@ -81,6 +81,12 @@ approved both specs. **Open:** diff review on a real change; verdicts on PRs.
   from. For agents these, not human hours, are what limit the work, so teams tune their spec size
   limits against what their agents actually finish in one run and one allowance window (see
   [Roux's sizing notes](https://github.com/Noladev/firstroux/blob/main/docs/SIZING.md)).
+- **Later: optional team sync to MongoDB.** Run-record files stay the source of truth and Gumbo
+  never needs a database to run. A team that wants one view across repos and people can sync
+  run records to a MongoDB collection (they're already JSON documents with a published schema)
+  and query the ledger there. The sync connects as a database user whose role can only insert
+  and read, so the shared history can't be edited or deleted through it (verify this with a test
+  before relying on it).
 
 **Done when:** we can answer "what did last week's spec work cost us in quota, per engine?"
 
