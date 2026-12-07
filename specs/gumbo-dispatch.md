@@ -59,7 +59,7 @@ comes from a check Gumbo ran itself, not from the agent's word. The spec is a fi
 - **REQ-DSP-017**: The dispatcher shall leave the worktree and branch in place.
 - **REQ-DSP-018**: The dispatcher shall push only when given `--pr`.
 - **REQ-DSP-019**: The dispatcher shall never change the person's own checkout (its branch, index or files) outside `.gumbo/`.
-- **REQ-DSP-021**: The dispatcher shall keep its files in `.gumbo/` out of git status, except `.gumbo/checks`, with an ignore file inside `.gumbo/`.
+- **REQ-DSP-021**: The dispatcher shall keep its `.gumbo/` files out of git status, except `.gumbo/checks` and `.gumbo/tasks`, using an ignore file there.
 
 ## Scenarios
 
@@ -102,4 +102,4 @@ cross-family lagniappe review approves. Antigravity vetoed three drafts (scope c
 contradiction in exit statuses, bundled requirements, and ordering between the lock, the commit
 and the checks) and approved the fourth with notes only.
 
-Amended 2026-12-07 for SPEC-gumbo-dispatch-pr: REQ-DSP-018 now allows pushing under `--pr`, and REQ-DSP-012 drops its `gumbo lagniappe` example to stay within the size limit.
+Amended 2026-12-07 for SPEC-gumbo-dispatch-pr: REQ-DSP-018 now allows pushing under `--pr`, and REQ-DSP-012 drops its `gumbo lagniappe` example to stay within the size limit; for SPEC-gumbo-dispatch-tasks, REQ-DSP-021 also keeps `.gumbo/tasks` visible to git.

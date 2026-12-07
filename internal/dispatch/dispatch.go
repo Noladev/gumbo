@@ -66,6 +66,7 @@ type Attempt struct {
 	N        int
 	Status   string // approved, vetoed, failed, invalid
 	CIRound  int    // 0, or the CI round this attempt answered
+	Task     string // the task this attempt built, when building by task
 	Problem  string // why it failed, for the evidence and the retry prompt
 	Checks   []record.CheckResult
 	Outputs  []string // each check's output, parallel to Checks
@@ -88,6 +89,7 @@ type Result struct {
 	Notices  []string
 	Attempts []*Attempt
 	PRBase   string // the branch a pull request goes into
+	Tasks    []Task // the spec's tasks as listed when the dispatch started; nil without a tasks command
 	PR       string // the pull request's URL
 	PRReady  bool   // marked ready for review
 	CI       []*CIWait
@@ -155,6 +157,13 @@ func Run(ctx context.Context, c Config) (*Result, error) {
 			return refuse("%s", why)
 		}
 	}
+	// The tasks command, as it is at the base (REQ-DTK-001).
+	tasksCmd := ""
+	if raw, err := git(ctx, c.Repo, "show", r.Base+":"+TasksFile); err == nil {
+		if lines := ParseChecks(raw); len(lines) > 0 {
+			tasksCmd = lines[0]
+		}
+	}
 
 	// Allowance (REQ-DSP-004).
 	if c.MinRemaining > 0 {
@@ -187,18 +196,54 @@ func Run(ctx context.Context, c Config) (*Result, error) {
 	r.Hash = Hash(raw)
 	fmt.Fprintf(c.Log, "dispatch %s: branch %s in %s, %d checks locked (%s)\n", r.RunID, r.Branch, r.Worktree, len(checks), r.Hash[:12])
 
-	feedback := ""
-	for n := 1; n <= MaxAttempts; n++ {
-		a := attempt(ctx, c, r, n, string(spec), checks, feedback)
-		r.Attempts = append(r.Attempts, a)
-		if err := saveRecords(r.RunDir, a); err != nil {
+	// Tasks (REQ-DTK-002 to REQ-DTK-005). Without any, the whole spec is one unit of work.
+	units := []*Task{nil}
+	if tasksCmd != "" {
+		list, err := listTasks(ctx, r.Worktree, tasksCmd, c.SpecPath, c.CheckTimeout)
+		if err != nil {
+			removeRun(ctx, c.Repo, r)
+			return refuse("the tasks command in %s failed: %v", TasksFile, err)
+		}
+		r.Tasks = list
+		if len(list) > 0 {
+			units = nil
+			for i := range list {
+				if !list[i].Done {
+					units = append(units, &list[i])
+				}
+			}
+			if len(units) == 0 {
+				removeRun(ctx, c.Repo, r)
+				return refuse("every task of %s is already done", c.SpecPath)
+			}
+			fmt.Fprintf(c.Log, "%d of %d tasks to build\n", len(units), len(list))
+		}
+	}
+
+	// Each unit in order, each on top of the one before (REQ-DTK-006, REQ-DTK-008, REQ-DTK-011).
+	for _, task := range units {
+		head, err := git(ctx, r.Worktree, "rev-parse", "HEAD")
+		if err != nil {
 			return nil, err
 		}
-		fmt.Fprintf(c.Log, "attempt %d: %s %s\n", n, a.Status, a.Problem)
-		if a.Status == "approved" || a.Status == "invalid" {
+		u := unit{task: task, base: strings.TrimSpace(string(head)), cmd: tasksCmd}
+		feedback := ""
+		var a *Attempt
+		for n := 1; n <= MaxAttempts; n++ {
+			a = attempt(ctx, c, r, len(r.Attempts)+1, string(spec), checks, feedback, u)
+			r.Attempts = append(r.Attempts, a)
+			if err := saveRecords(r.RunDir, a); err != nil {
+				return nil, err
+			}
+			fmt.Fprintf(c.Log, "attempt %d%s: %s %s\n", a.N, u.label(), a.Status, a.Problem)
+			if a.Status == "approved" || a.Status == "invalid" {
+				break
+			}
+			feedback = retryFeedback(a)
+		}
+		if a.Status != "approved" {
 			break
 		}
-		feedback = retryFeedback(a)
 	}
 
 	r.Code = NotReady
@@ -236,13 +281,37 @@ func saveRecords(dir string, a *Attempt) error {
 	return nil
 }
 
-func attempt(ctx context.Context, c Config, r *Result, n int, spec string, checks []string, feedback string) *Attempt {
+// unit is what one attempt builds: the whole spec (task nil) or one task, on top of base.
+type unit struct {
+	task *Task
+	base string // the commit the unit started from; the judge sees the change since it
+	cmd  string // the tasks command
+}
+
+func (u unit) label() string {
+	if u.task == nil {
+		return ""
+	}
+	return " (" + u.task.ID + ")"
+}
+
+func (u unit) prompt() string {
+	if u.task == nil {
+		return ""
+	}
+	return u.task.Prompt
+}
+
+func attempt(ctx context.Context, c Config, r *Result, n int, spec string, checks []string, feedback string, u unit) *Attempt {
 	a := &Attempt{N: n}
 	rec := &record.Record{
 		Schema: record.Schema, ID: lagniappe.NewID(time.Now()), Primitive: "dispatch", Action: "author",
 		StartedAt: time.Now().UTC(),
 		Engine:    record.Engine{ID: c.Author.ID(), Model: c.Model},
 		Subject:   &record.Subject{Spec: filepath.ToSlash(c.SpecPath), Ref: r.Branch},
+	}
+	if u.task != nil {
+		a.Task, rec.Subject.Task = u.task.ID, u.task.ID // REQ-DTK-012
 	}
 	a.Record = rec
 	finish := func(status, problem string) *Attempt {
@@ -260,7 +329,7 @@ func attempt(ctx context.Context, c Config, r *Result, n int, spec string, check
 	// Author run (REQ-DSP-007, REQ-DSP-008).
 	before, berr := c.Author.Budget(ctx)
 	res, runErr := c.Author.Run(ctx, engine.Request{
-		Prompt: AuthorPrompt(c.SpecPath, spec, checks, feedback), Dir: r.Worktree, Mode: engine.Edit,
+		Prompt: AuthorPrompt(c.SpecPath, spec, checks, u.prompt(), feedback), Dir: r.Worktree, Mode: engine.Edit,
 		AllowCommands: checks, Model: c.Model, Timeout: time.Duration(c.MaxMinutes) * time.Minute,
 	})
 	if after, aerr := c.Author.Budget(ctx); berr == nil && aerr == nil && (before != nil || after != nil) {
@@ -302,9 +371,18 @@ func attempt(ctx context.Context, c Config, r *Result, n int, spec string, check
 	case !allPass:
 		return finish("failed", "a check failed")
 	}
+	if u.task != nil {
+		if err := taskDone(ctx, r.Worktree, u.cmd, c.SpecPath, u.task.ID, c.CheckTimeout); err != nil {
+			return finish("failed", err.Error()) // REQ-DTK-009
+		}
+	}
 
-	// Review (REQ-DSP-012).
-	diff, err := git(ctx, r.Worktree, "diff", r.Base+"..HEAD")
+	// Review of this unit's change (REQ-DSP-012, REQ-DTK-010).
+	since := r.Base
+	if u.base != "" {
+		since = u.base
+	}
+	diff, err := git(ctx, r.Worktree, "diff", since+"..HEAD")
 	if err != nil {
 		return finish("failed", "couldn't diff the branch: "+err.Error())
 	}
@@ -312,10 +390,10 @@ func attempt(ctx context.Context, c Config, r *Result, n int, spec string, check
 		return finish("failed", "the author changed nothing")
 	}
 	out := lagniappe.Judge(ctx, c.Judge, c.Judge.Describe(ctx), lagniappe.Input{
-		SpecPath: filepath.ToSlash(c.SpecPath), Spec: spec, Diff: string(diff), Dir: r.Worktree, Timeout: c.JudgeTimeout,
+		SpecPath: filepath.ToSlash(c.SpecPath), Spec: spec, Task: u.prompt(), Diff: string(diff), Dir: r.Worktree, Timeout: c.JudgeTimeout,
 	})
 	a.JudgeRec = out.Record
-	a.JudgeRec.Subject.Ref = r.Branch
+	a.JudgeRec.Subject.Ref, a.JudgeRec.Subject.Task = r.Branch, a.Task
 	rec.Links = append(rec.Links, out.Record.ID)
 	rec.Verdict = out.Record.Verdict
 	if out.Approved {
@@ -345,7 +423,7 @@ func Hash(b []byte) string {
 }
 
 // AuthorPrompt is what the author engine is asked to do.
-func AuthorPrompt(specPath, spec string, checks []string, feedback string) string {
+func AuthorPrompt(specPath, spec string, checks []string, task, feedback string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, `Build what this spec asks for, in this repository. You are in a git worktree made for this run.
 
@@ -367,6 +445,13 @@ The spec is %s. Its text:
 %s
 </spec>
 `, ChecksFile, filepath.ToSlash(specPath), spec)
+	if task != "" {
+		b.WriteString("\nBuild only this task of the spec now:\n\n")
+		b.WriteString(task)
+		if !strings.HasSuffix(task, "\n") {
+			b.WriteString("\n")
+		}
+	}
 	if feedback != "" {
 		fmt.Fprintf(&b, "\n%s", feedback)
 	}
@@ -397,8 +482,23 @@ func retryFeedback(a *Attempt) string {
 	return b.String()
 }
 
-// runCheck runs one check line in the platform's shell.
+// output is a command's stdout and stderr, kept apart.
+type output struct{ stdout, stderr string }
+
+// runCheck runs one check line in the platform's shell, with stdout and stderr together.
 func runCheck(ctx context.Context, dir, line string, limit time.Duration) (record.CheckResult, string) {
+	return runShellTo(ctx, dir, line, limit, nil)
+}
+
+// runCheckOutput runs a line like runCheck but keeps stdout apart from stderr.
+func runCheckOutput(ctx context.Context, dir, line string, limit time.Duration) (record.CheckResult, output) {
+	var stderr bytes.Buffer
+	res, out := runShellTo(ctx, dir, line, limit, &stderr)
+	return res, output{stdout: out, stderr: stderr.String()}
+}
+
+// runShellTo runs line; with stderr nil, stderr joins stdout.
+func runShellTo(ctx context.Context, dir, line string, limit time.Duration, stderr io.Writer) (record.CheckResult, string) {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	var cmd *exec.Cmd
@@ -410,8 +510,15 @@ func runCheck(ctx context.Context, dir, line string, limit time.Duration) (recor
 	cmd.Dir = dir
 	cmd.Env = engine.CleanEnv(os.Environ())
 	cmd.WaitDelay = 5 * time.Second
+	var buf bytes.Buffer
+	cmd.Stdout = &buf
+	cmd.Stderr = &buf
+	if stderr != nil {
+		cmd.Stderr = stderr
+	}
 	start := time.Now()
-	out, err := cmd.CombinedOutput()
+	err := cmd.Run()
+	out := buf.Bytes()
 	res := record.CheckResult{Command: line, DurationSeconds: time.Since(start).Seconds()}
 	var exit *exec.ExitError
 	switch {
@@ -468,8 +575,8 @@ func ignoreSelf(dir string) error {
 	if _, err := os.Stat(p); err == nil {
 		return nil
 	}
-	// Everything here but the checks list, which projects commit, and this file itself.
-	return os.WriteFile(p, []byte("# Gumbo's working files: worktrees and run records.\n/*\n!/checks\n"), 0o644)
+	// Everything here but the checks list and tasks command, which projects commit.
+	return os.WriteFile(p, []byte("# Gumbo's working files: worktrees and run records.\n/*\n!/checks\n!/tasks\n"), 0o644)
 }
 
 func writeRecord(dir string, rec *record.Record) error {
@@ -525,6 +632,8 @@ func Evidence(c Config, r *Result) string {
 	for _, a := range r.Attempts {
 		if a.CIRound > 0 {
 			fmt.Fprintf(&b, "\n## Attempt %d (CI round %d): %s\n\n", a.N, a.CIRound, a.Status)
+		} else if a.Task != "" {
+			fmt.Fprintf(&b, "\n## Attempt %d (%s): %s\n\n", a.N, a.Task, a.Status)
 		} else {
 			fmt.Fprintf(&b, "\n## Attempt %d: %s\n\n", a.N, a.Status)
 		}

@@ -38,7 +38,8 @@
         "repo": { "type": "string" },
         "ref": { "type": "string" },
         "issue": { "type": "string" },
-        "spec": { "type": "string" }
+        "spec": { "type": "string" },
+        "task": { "type": "string", "description": "The spec's task this run built, when built by task." }
       }
     },
     "budget": {

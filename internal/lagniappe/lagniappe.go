@@ -33,6 +33,7 @@ type Input struct {
 	SpecPath string // shown to the judge and recorded
 	Spec     string // the spec's text
 	Diff     string // optional: judge this change against the spec
+	Task     string // optional: the diff builds only this task of the spec
 	Dir      string // the workspace the judge may read
 	Model    string
 	Timeout  time.Duration
@@ -99,6 +100,11 @@ func Prompt(in Input) string {
 		b.WriteString(diffRubric)
 	}
 	fmt.Fprintf(&b, "\n\n<spec path=%q>\n%s\n</spec>\n", in.SpecPath, strings.TrimSpace(in.Spec))
+	if in.Task != "" {
+		fmt.Fprintf(&b, "\n<task>\n%s\n</task>\n", strings.TrimSpace(in.Task))
+		b.WriteString("\nThe diff builds only the task above, one slice of the spec. Judge it against that task: " +
+			"requirements of other tasks being absent is expected, not a problem, and building them is scope creep.\n")
+	}
 	if in.Diff != "" {
 		fmt.Fprintf(&b, "\n<diff>\n%s\n</diff>\n", strings.TrimSpace(in.Diff))
 	}
