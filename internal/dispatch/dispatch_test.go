@@ -152,6 +152,9 @@ func TestDispatchApproved(t *testing.T) {
 		t.Fatalf("records: %+v", author1)
 	}
 	ev, _ := os.ReadFile(r.Evidence)
+	if strings.Contains(string(ev), filepath.ToSlash(dir)) || !strings.Contains(string(ev), "`.gumbo/worktrees/"+r.RunID+"`") {
+		t.Fatalf("evidence must name the worktree relative to the repo, not by local path:\n%s", ev)
+	}
 	for _, want := range []string{"READY", r.Branch, "specs/a.md", r.Hash, passCheck, "**approve**", author1.ID} {
 		if !strings.Contains(string(ev), want) {
 			t.Fatalf("evidence lacks %q:\n%s", want, ev)
