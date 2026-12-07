@@ -148,8 +148,15 @@ and refuse multi-line arguments to a shim. With `--pr` (SPEC-gumbo-dispatch-pr),
 pushes its own branch, opens a draft pull request with the evidence as its description, waits for
 CI, sends failing jobs' logs back to the author for at most two CI rounds, and marks the pull
 request ready only when CI passes; it never merges. Tested against a local bare remote and a fake
-`gh`; not yet run against a real GitHub repository. **Open:** a live `--pr` run; splitting a spec
-into tasks; the cheaper-model experiment.
+`gh`, then run live on this repository: Claude Code built SPEC-gumbo-checks in one attempt,
+Antigravity approved it, all nine CI jobs passed, and the pull request was marked ready, with no
+person in the loop. The live run found two things. A ruled spec can't land on main before its
+code, because `roux check --trace` fails on untested requirements, so the spec went on its own
+branch and the pull request went into that branch. And the evidence named the worktree by its
+absolute local path, which a public pull request must not carry; it is now relative.
+**Open:** opening the pull request into a different branch than the one the dispatch started
+from (so spec and code land on main together); splitting a spec into tasks; the cheaper-model
+experiment.
 
 ## M5. Executable all the way
 
