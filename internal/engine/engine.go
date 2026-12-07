@@ -165,8 +165,10 @@ func resolve(bin, goos, pathEnv string, look func(string) (string, error), exist
 	if ext != ".cmd" && ext != ".bat" {
 		return found, false
 	}
-	for _, d := range filepath.SplitList(pathEnv) {
-		if exe := filepath.Join(d, bin+".exe"); d != "" && exists(exe) {
+	// Windows rules whatever the build platform, so this is testable everywhere.
+	for _, d := range strings.Split(pathEnv, ";") {
+		d = strings.Trim(d, `" `)
+		if exe := strings.TrimRight(d, `\/`) + `\` + bin + ".exe"; d != "" && exists(exe) {
 			return exe, false
 		}
 	}
