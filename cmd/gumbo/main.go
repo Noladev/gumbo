@@ -16,6 +16,7 @@ import (
 	"github.com/Noladev/gumbo/internal/engine"
 	"github.com/Noladev/gumbo/internal/hook"
 	"github.com/Noladev/gumbo/internal/lagniappe"
+	"github.com/Noladev/gumbo/internal/ledger"
 	"github.com/Noladev/gumbo/internal/pack"
 	"github.com/Noladev/gumbo/internal/record"
 )
@@ -29,9 +30,12 @@ Usage:
   gumbo pack [--check] [--src plugin] [--out plugins/gumbo]   generate the plugin for every host
   gumbo record validate <file>...                     validate run records
   gumbo engines                                       which engines are installed and logged in
-  gumbo lagniappe --engine ID --spec FILE [--diff FILE | --base REF] [--model M]
+  gumbo lagniappe --engine ID --spec FILE [--diff FILE | --base REF] [--model M] [--min-remaining PCT]
                                                       scope-judge a spec, or a change against it;
-                                                      exit 0 approve, 1 veto (errors veto too)
+                                                      exit 0 approve, 1 veto (errors veto too),
+                                                      2 not started (budget below --min-remaining)
+  gumbo budget                                        remaining allowance per engine, pool and window
+  gumbo ledger [--runs DIR] [--since 168h]            what runs cost, per engine and per spec
   gumbo version
 `
 
@@ -51,11 +55,15 @@ func main() {
 	case "engines":
 		err = runEngines()
 	case "lagniappe":
-		var approved bool
-		approved, err = runLagniappe(os.Args[2:])
-		if err == nil && !approved {
-			os.Exit(1)
+		var code int
+		code, err = runLagniappe(os.Args[2:], os.Stdout)
+		if err == nil && code != 0 {
+			os.Exit(code)
 		}
+	case "budget":
+		printBudget(os.Stdout, []string{"claude-code", "antigravity"}, engine.Get)
+	case "ledger":
+		err = runLedger(os.Args[2:], os.Stdout)
 	case "version", "--version":
 		fmt.Println("gumbo", version)
 	case "help", "-h", "--help":
@@ -183,7 +191,8 @@ func runEngines() error {
 	return nil
 }
 
-func runLagniappe(args []string) (bool, error) {
+// runLagniappe returns the exit code: 0 approve, 1 veto, 2 not started by the budget guard.
+func runLagniappe(args []string, w io.Writer) (int, error) {
 	fs := flag.NewFlagSet("lagniappe", flag.ContinueOnError)
 	engID := fs.String("engine", "", "engine to judge with: claude-code or antigravity (use a different family from the author)")
 	specPath := fs.String("spec", "", "the spec to judge, or to judge the change against")
@@ -192,68 +201,129 @@ func runLagniappe(args []string) (bool, error) {
 	model := fs.String("model", "", "model to ask for (the engine's default otherwise)")
 	runs := fs.String("runs", filepath.Join(".gumbo", "runs"), "directory for run records")
 	timeout := fs.Duration("timeout", 10*time.Minute, "give up after this long (and veto)")
+	minRemaining := fs.Float64("min-remaining", 0, "don't start if any allowance window has less than this percentage left")
 	if err := fs.Parse(args); err != nil {
-		return false, err
+		return 0, err
 	}
 	if *engID == "" || *specPath == "" {
-		return false, fmt.Errorf("lagniappe: --engine and --spec are required")
+		return 0, fmt.Errorf("lagniappe: --engine and --spec are required")
 	}
-	eng, err := engine.Get(*engID)
+	if *minRemaining < 0 || *minRemaining > 100 {
+		return 0, fmt.Errorf("lagniappe: --min-remaining must be between 0 and 100")
+	}
+	eng, err := getEngine(*engID)
 	if err != nil {
-		return false, err
+		return 0, err
 	}
 	spec, err := os.ReadFile(*specPath)
 	if err != nil {
-		return false, err
+		return 0, err
 	}
 	var diff []byte
 	switch {
 	case *diffPath != "" && *base != "":
-		return false, fmt.Errorf("lagniappe: give --diff or --base, not both")
+		return 0, fmt.Errorf("lagniappe: give --diff or --base, not both")
 	case *diffPath != "":
 		if diff, err = os.ReadFile(*diffPath); err != nil {
-			return false, err
+			return 0, err
 		}
 	case *base != "":
 		if diff, err = exec.Command("git", "diff", *base+"...HEAD").Output(); err != nil {
-			return false, fmt.Errorf("lagniappe: git diff %s...HEAD: %v", *base, err)
+			return 0, fmt.Errorf("lagniappe: git diff %s...HEAD: %v", *base, err)
 		}
 		if len(diff) == 0 {
-			return false, fmt.Errorf("lagniappe: no changes between %s and HEAD", *base)
+			return 0, fmt.Errorf("lagniappe: no changes between %s and HEAD", *base)
 		}
 	}
 	dir, _ := os.Getwd()
 	ctx := context.Background()
 	out := lagniappe.Judge(ctx, eng, eng.Describe(ctx), lagniappe.Input{
 		SpecPath: filepath.ToSlash(*specPath), Spec: string(spec), Diff: string(diff),
-		Dir: dir, Model: *model, Timeout: *timeout,
+		Dir: dir, Model: *model, Timeout: *timeout, MinRemaining: *minRemaining,
 	})
 
-	verdict := "VETO"
-	if out.Approved {
-		verdict = "APPROVE"
+	for _, n := range out.Notices {
+		fmt.Fprintln(w, "note:", n)
 	}
-	fmt.Printf("lagniappe (%s, %s): %s\n", out.Record.Engine.ID, out.Record.Action, verdict)
+	code := 1
+	verdict := "VETO"
+	switch {
+	case out.Blocked != "":
+		code, verdict = 2, "NOT STARTED: "+out.Blocked
+	case out.Approved:
+		code, verdict = 0, "APPROVE"
+	}
+	fmt.Fprintf(w, "lagniappe (%s, %s): %s\n", out.Record.Engine.ID, out.Record.Action, verdict)
 	for _, r := range out.Reasons {
-		fmt.Println("  -", r)
+		fmt.Fprintln(w, "  -", r)
 	}
 	if len(out.Notes) > 0 {
-		fmt.Println("notes (don't block):")
+		fmt.Fprintln(w, "notes (don't block):")
 		for _, n := range out.Notes {
-			fmt.Println("  ·", n)
+			fmt.Fprintln(w, "  ·", n)
 		}
 	}
 	if err := out.Record.Validate(); err != nil {
-		return false, fmt.Errorf("lagniappe: built an invalid run record: %v", err)
+		return 0, fmt.Errorf("lagniappe: built an invalid run record: %v", err)
 	}
 	if err := os.MkdirAll(*runs, 0o755); err != nil {
-		return false, err
+		return 0, err
 	}
 	data, _ := json.MarshalIndent(out.Record, "", "  ")
 	file := filepath.Join(*runs, out.Record.ID+".json")
 	if err := os.WriteFile(file, append(data, '\n'), 0o644); err != nil {
-		return false, err
+		return 0, err
 	}
-	fmt.Println("run record:", filepath.ToSlash(file))
-	return out.Approved, nil
+	fmt.Fprintln(w, "run record:", filepath.ToSlash(file))
+	return code, nil
+}
+
+// getEngine is engine.Get, replaceable in tests.
+var getEngine = engine.Get
+
+// printBudget prints each engine's allowance windows, or "unknown" when the engine can't say
+// (REQ-BUD-001, REQ-BUD-002).
+func printBudget(w io.Writer, ids []string, get func(string) (engine.Engine, error)) {
+	ctx := context.Background()
+	for _, id := range ids {
+		eng, err := get(id)
+		if err != nil {
+			fmt.Fprintf(w, "%-12s %v\n", id, err)
+			continue
+		}
+		ws, err := eng.Budget(ctx)
+		switch {
+		case err != nil:
+			fmt.Fprintf(w, "%-12s unknown (%v)\n", id, err)
+		case ws == nil:
+			fmt.Fprintf(w, "%-12s unknown (the engine doesn't report its allowance)\n", id)
+		}
+		for _, x := range ws {
+			reset := "not started"
+			if !x.ResetsAt.IsZero() {
+				reset = "resets " + x.ResetsAt.Local().Format("2006-01-02 15:04")
+			}
+			fmt.Fprintf(w, "%-12s %-24s %-7s %5.1f%% left, %s\n", id, x.Pool, x.Window, x.RemainingPct, reset)
+		}
+	}
+}
+
+// runLedger totals the run records (REQ-LED-001 to REQ-LED-006).
+func runLedger(args []string, w io.Writer) error {
+	fs := flag.NewFlagSet("ledger", flag.ContinueOnError)
+	runs := fs.String("runs", filepath.Join(".gumbo", "runs"), "directory of run records")
+	since := fs.Duration("since", 0, "count only runs that started within this long before now, e.g. 168h")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	var from time.Time
+	if *since > 0 {
+		from = time.Now().Add(-*since)
+	}
+	l, err := ledger.Load(*runs, from)
+	if err != nil {
+		return err
+	}
+	l.Print(w)
+	return nil
 }

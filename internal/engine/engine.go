@@ -67,11 +67,21 @@ type Info struct {
 	Problem        string    // why this engine can't run now, in words a person can act on
 }
 
+// Window is one allowance window of one model pool, as the engine reports it (SPEC-gumbo-ledger).
+type Window struct {
+	Pool         string    // the engine's name for the pool of models sharing the limit
+	Window       string    // e.g. "5h", "weekly"
+	RemainingPct float64   // 0-100
+	ResetsAt     time.Time // zero when the engine doesn't say or the window hasn't started
+}
+
 // Engine is one coding agent CLI.
 type Engine interface {
 	ID() string
 	Describe(ctx context.Context) Info
 	Run(ctx context.Context, req Request) (*Result, error)
+	// Budget reports the remaining allowance. nil with no error means the engine can't say.
+	Budget(ctx context.Context) ([]Window, error)
 }
 
 // ErrDenied is returned (wrapped) when a run finished but the engine was denied an action.

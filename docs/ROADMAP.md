@@ -90,6 +90,14 @@ approved both specs. **Open:** diff review on a real change; verdicts on PRs.
 
 **Done when:** we can answer "what did last week's spec work cost us in quota, per engine?"
 
+**Status (2026-12-07):** v0 built from [specs/gumbo-ledger.md](../specs/gumbo-ledger.md), the first
+Gumbo spec written with Roux's `roux-specify` skill, approved by a cross-family lagniappe review,
+ruled, then built with every requirement traced to a test. `gumbo budget` reads Antigravity's
+pools and windows (`agy usage --json`); `--min-remaining` stops lagniappe from starting on a nearly
+empty window; run records store the budget before and after; `gumbo ledger [--since]` totals runs,
+time, tokens, statuses and allowance used per engine and per spec. **Open:** Claude Code's
+allowance (no command reports it; capture it from the statusline); the optional MongoDB sync.
+
 ## M4. The line (dispatcher v0)
 
 - Approved issue → fresh worktree → author run bounded by wall time and usage (either engine) →

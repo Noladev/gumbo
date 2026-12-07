@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -81,6 +82,36 @@ func TestParseAgy(t *testing.T) {
 	}
 	if _, err := parseAgy([]byte(`{"status":"ERROR","response":"boom"}`)); err == nil {
 		t.Fatal("an ERROR status parsed as success")
+	}
+}
+
+// The shape of `agy usage --json` (1.5.x), with made-up numbers.
+const agyUsageJSON = `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
+{"name":"Gemini Models","buckets":[
+ {"id":"gemini-weekly","window":"weekly","remaining_fraction":0.9,"reset_time":"2026-12-14T16:00:00Z"},
+ {"id":"gemini-5h","window":"5h","remaining_fraction":0.4,"reset_time":"2026-12-07T21:00:00Z"}]},
+{"name":"Claude and GPT models","buckets":[
+ {"id":"3p-5h","window":"5h","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"}]}]}}}`
+
+// SPEC-gumbo-ledger SCN-001. Covers REQ-BUD-001, REQ-BUD-002.
+func TestParseAgyUsage(t *testing.T) {
+	ws, err := parseAgyUsage([]byte(agyUsageJSON))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ws) != 3 || ws[1].Pool != "Gemini Models" || ws[1].Window != "5h" || ws[1].RemainingPct != 40 || ws[1].ResetsAt.IsZero() {
+		t.Fatalf("got %+v", ws)
+	}
+	if !ws[2].ResetsAt.IsZero() {
+		t.Fatal("a window that hasn't started should have no reset time")
+	}
+	for _, bad := range []string{`{}`, `not json`, `{"command":{"data":{"groups":[{"name":"x","buckets":[{"window":"5h"}]}]}}}`} {
+		if _, err := parseAgyUsage([]byte(bad)); err == nil {
+			t.Fatalf("%s parsed without error", bad)
+		}
+	}
+	if ws, err := (&Claude{}).Budget(context.Background()); ws != nil || err != nil {
+		t.Fatalf("Claude Code budget should be unknown (nil, nil), got %v, %v", ws, err)
 	}
 }
 

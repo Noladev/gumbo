@@ -107,6 +107,58 @@ func (a *Antigravity) Run(ctx context.Context, req Request) (*Result, error) {
 	return r, nil
 }
 
+// Budget reads `agy usage --json` (REQ-BUD-001). The command is undocumented, so a shape it
+// doesn't recognize is an error, never a guess.
+func (a *Antigravity) Budget(ctx context.Context) ([]Window, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	out, err := runJSON(command(ctx, "", a.Bin, "usage", "--json"))
+	if err != nil {
+		return nil, err
+	}
+	return parseAgyUsage(out)
+}
+
+type agyUsage struct {
+	Command struct {
+		Data struct {
+			Groups []struct {
+				Name    string `json:"name"`
+				Buckets []struct {
+					Window    string   `json:"window"`
+					Remaining *float64 `json:"remaining_fraction"`
+					Reset     string   `json:"reset_time"`
+				} `json:"buckets"`
+			} `json:"groups"`
+		} `json:"data"`
+	} `json:"command"`
+}
+
+func parseAgyUsage(out []byte) ([]Window, error) {
+	var u agyUsage
+	if err := json.Unmarshal(out, &u); err != nil {
+		return nil, fmt.Errorf("agy usage: %v", err)
+	}
+	var ws []Window
+	for _, g := range u.Command.Data.Groups {
+		for _, b := range g.Buckets {
+			if b.Remaining == nil || b.Window == "" {
+				return nil, fmt.Errorf("agy usage: bucket in %q has no window or remaining_fraction", g.Name)
+			}
+			w := Window{Pool: g.Name, Window: b.Window, RemainingPct: *b.Remaining * 100}
+			// A window that hasn't started reports the Unix epoch as its reset time.
+			if t, err := time.Parse(time.RFC3339, b.Reset); err == nil && t.Year() > 1970 {
+				w.ResetsAt = t
+			}
+			ws = append(ws, w)
+		}
+	}
+	if len(ws) == 0 {
+		return nil, fmt.Errorf("agy usage: no allowance windows in the output")
+	}
+	return ws, nil
+}
+
 func (a *Antigravity) Describe(ctx context.Context) Info {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
