@@ -50,8 +50,13 @@ format is two Roux specs (40 requirements, every one named by a test), checked i
 The **roux-specify** and **roux-decide** skills ship as one plugin, packed by `gumbo pack`, valid in
 both hosts. Both Claude Code and Antigravity used **roux-decide** headless to write a decision
 that passes `roux check`, and the first real decision for a private project is scored and
-awaiting its owner's ruling. **Open:** `roux check` as a hook; a real spec written with
-**roux-specify**; conventions referenced by ID.
+awaiting its owner's ruling.
+
+**Status (2026-12-07):** `roux check` runs as a hook. The Roux plugin ships Gumbo's
+`check-after-edit` guard: in a project with a `roux.yaml`, every write or edit under `specs/` or
+`decisions/` runs `roux check`, and the agent sees any problem with the edit's result. Verified
+live in both hosts from the installed plugins. Gumbo's own specs (ledger, check hook, dispatcher)
+were written with **roux-specify**. **Open:** conventions referenced by ID.
 
 ## M2. Taste it (lagniappe v0)
 
@@ -95,8 +100,10 @@ Gumbo spec written with Roux's `roux-specify` skill, approved by a cross-family 
 ruled, then built with every requirement traced to a test. `gumbo budget` reads Antigravity's
 pools and windows (`agy usage --json`); `--min-remaining` stops lagniappe from starting on a nearly
 empty window; run records store the budget before and after; `gumbo ledger [--since]` totals runs,
-time, tokens, statuses and allowance used per engine and per spec. **Open:** Claude Code's
-allowance (no command reports it; capture it from the statusline); the optional MongoDB sync.
+time, tokens, statuses and allowance used per engine and per spec. `gumbo statusline`, set as
+Claude Code's status line, saves the allowance windows Claude Code shows it, and `gumbo budget`
+reports them with the time they were seen. Only interactive sessions feed it: headless `claude -p`
+runs don't run the status line. **Open:** the optional MongoDB sync.
 
 ## M4. The line (dispatcher v0)
 
@@ -126,6 +133,19 @@ rather than a design choice.
 
 **Done when:** a small approved issue in one of our repos becomes a reviewable PR without us
 steering the agent.
+
+**Status (2026-12-07):** v0 built from [specs/gumbo-dispatch.md](../specs/gumbo-dispatch.md).
+`gumbo dispatch --spec FILE --author ID --judge ID` refuses to start without a `.gumbo/checks` list,
+with the same engine on both sides, or below `--min-remaining`; otherwise it makes branch
+`gumbo/<run id>` in a worktree under `.gumbo/worktrees/`, locks the checks by hash, runs the author
+with exactly those commands allowed, commits, runs the checks itself, has the other engine review
+the diff, retries once with what went wrong, and writes `evidence.md` and a run record (the
+receipt) per attempt. Dry run: Claude Code built a small spec in a scratch repo in one attempt and
+Antigravity approved it. That run found a Windows bug: the `claude` command resolved to npm's
+`claude.cmd` shim, and cmd.exe ends a batch file's command line at the first newline, so a
+multi-line prompt silently lost `--output-format json`. Engines now prefer a real `.exe` on PATH
+and refuse multi-line arguments to a shim. **Open:** opening the PR and the CI round cap;
+splitting a spec into tasks; the cheaper-model experiment.
 
 ## M5. Executable all the way
 

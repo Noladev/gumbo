@@ -78,7 +78,29 @@
         "reasons": { "type": "array", "items": { "type": "string" } }
       }
     },
-    "links": { "type": "array", "items": { "type": "string" } }
+    "checks": {
+      "description": "The receipt: checks Gumbo ran itself after the agent finished. hash is the SHA-256 of the check list locked when the run started.",
+      "type": "object",
+      "required": ["hash", "results"],
+      "additionalProperties": false,
+      "properties": {
+        "hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "results": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["command", "exitCode"],
+            "additionalProperties": false,
+            "properties": {
+              "command": { "type": "string", "minLength": 1 },
+              "exitCode": { "type": "integer" },
+              "durationSeconds": { "type": "number", "minimum": 0 }
+            }
+          }
+        }
+      }
+    },
+    "links":{ "type": "array", "items": { "type": "string" } }
   },
   "$defs": {
     "budgetSnapshot": {

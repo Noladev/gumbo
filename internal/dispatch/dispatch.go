@@ -1,0 +1,489 @@
+// Package dispatch turns one approved spec into a reviewed branch with receipts
+// (SPEC-gumbo-dispatch): a fresh worktree, an author run, the project's own checks run by
+// Gumbo, a review by a different engine, at most one retry, and an evidence file.
+//
+// The spec is passed through as text; the dispatcher never parses it (REQ-DSP-007).
+package dispatch
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/Noladev/gumbo/internal/engine"
+	"github.com/Noladev/gumbo/internal/lagniappe"
+	"github.com/Noladev/gumbo/internal/record"
+)
+
+// ChecksFile is where a project lists its checks, one shell command per line.
+const ChecksFile = ".gumbo/checks"
+
+// MaxAttempts is the first attempt plus one retry (REQ-DSP-013).
+const MaxAttempts = 2
+
+// Exit statuses (REQ-DSP-002 to REQ-DSP-004, REQ-DSP-016).
+const (
+	Ready      = 0
+	NotReady   = 1
+	NotStarted = 2
+)
+
+// Config is one dispatch.
+type Config struct {
+	Repo         string // the person's checkout (its top level)
+	SpecPath     string // relative to Repo
+	Author       engine.Engine
+	Judge        engine.Engine
+	Base         string // a commit-ish; "" means HEAD
+	MaxMinutes   int    // author time limit; 0 means 30
+	MinRemaining float64
+	CheckTimeout time.Duration // per check; 0 means 10 minutes
+	JudgeTimeout time.Duration // 0 means 10 minutes
+	Model        string        // optional author model
+	Log          io.Writer     // progress for the person; may be nil
+}
+
+// Attempt is one author run and what followed it.
+type Attempt struct {
+	N        int
+	Status   string // approved, vetoed, failed, invalid
+	Problem  string // why it failed, for the evidence and the retry prompt
+	Checks   []record.CheckResult
+	Outputs  []string // each check's output, parallel to Checks
+	Reasons  []string // veto reasons
+	Record   *record.Record
+	JudgeRec *record.Record
+}
+
+// Result is a finished (or refused) dispatch.
+type Result struct {
+	Code     int
+	Refused  string // why it didn't start, when Code is NotStarted
+	RunID    string
+	Base     string // the base commit
+	Branch   string
+	Worktree string
+	RunDir   string
+	Evidence string
+	Hash     string
+	Notices  []string
+	Attempts []*Attempt
+}
+
+// Run performs a dispatch. An error means something broke in Gumbo or git, not that the
+// work failed; a refusal or failed attempts come back in Result.
+func Run(ctx context.Context, c Config) (*Result, error) {
+	if c.MaxMinutes <= 0 {
+		c.MaxMinutes = 30
+	}
+	if c.CheckTimeout <= 0 {
+		c.CheckTimeout = 10 * time.Minute
+	}
+	if c.JudgeTimeout <= 0 {
+		c.JudgeTimeout = 10 * time.Minute
+	}
+	if c.Log == nil {
+		c.Log = io.Discard
+	}
+	r := &Result{}
+	refuse := func(format string, args ...any) (*Result, error) {
+		r.Code, r.Refused = NotStarted, fmt.Sprintf(format, args...)
+		return r, nil
+	}
+
+	base := c.Base
+	if base == "" {
+		base = "HEAD"
+	}
+	sha, err := git(ctx, c.Repo, "rev-parse", "--verify", base+"^{commit}")
+	if err != nil {
+		return refuse("base %q isn't a commit in %s: %v", base, c.Repo, err)
+	}
+	r.Base = strings.TrimSpace(string(sha))
+
+	// The checks, as they are at the base (REQ-DSP-001, REQ-DSP-002).
+	raw, err := git(ctx, c.Repo, "show", r.Base+":"+ChecksFile)
+	if err != nil {
+		return refuse("no %s at the base: a dispatch needs the project's checks", ChecksFile)
+	}
+	checks := ParseChecks(raw)
+	if len(checks) == 0 {
+		return refuse("%s lists no command: a dispatch needs the project's checks", ChecksFile)
+	}
+	if c.Author.ID() == c.Judge.ID() {
+		return refuse("author and judge are both %s: the review must come from a different engine", c.Author.ID())
+	}
+	spec, err := git(ctx, c.Repo, "show", r.Base+":"+filepath.ToSlash(c.SpecPath))
+	if err != nil {
+		return refuse("spec %s isn't committed at the base", c.SpecPath)
+	}
+
+	// Allowance (REQ-DSP-004).
+	if c.MinRemaining > 0 {
+		for _, eng := range []engine.Engine{c.Author, c.Judge} {
+			ws, err := eng.Budget(ctx)
+			switch {
+			case err != nil || ws == nil:
+				r.Notices = append(r.Notices, fmt.Sprintf("couldn't check %s's budget, so --min-remaining wasn't applied to it", eng.ID()))
+			case lagniappe.Low(ws, c.MinRemaining) != "":
+				return refuse("%s: %s", eng.ID(), lagniappe.Low(ws, c.MinRemaining))
+			}
+		}
+	}
+
+	// Worktree, branch and lock (REQ-DSP-005, REQ-DSP-006).
+	r.RunID = lagniappe.NewID(time.Now())
+	r.Branch = "gumbo/" + r.RunID
+	gumboDir := filepath.Join(c.Repo, ".gumbo")
+	if err := ignoreSelf(gumboDir); err != nil {
+		return nil, err
+	}
+	r.Worktree = filepath.Join(gumboDir, "worktrees", r.RunID)
+	r.RunDir = filepath.Join(gumboDir, "runs", r.RunID)
+	if err := os.MkdirAll(r.RunDir, 0o755); err != nil {
+		return nil, err
+	}
+	if _, err := git(ctx, c.Repo, "worktree", "add", "-b", r.Branch, r.Worktree, r.Base); err != nil {
+		return nil, fmt.Errorf("creating the worktree: %w", err)
+	}
+	r.Hash = Hash(raw)
+	fmt.Fprintf(c.Log, "dispatch %s: branch %s in %s, %d checks locked (%s)\n", r.RunID, r.Branch, r.Worktree, len(checks), r.Hash[:12])
+
+	feedback := ""
+	for n := 1; n <= MaxAttempts; n++ {
+		a := attempt(ctx, c, r, n, string(spec), checks, feedback)
+		r.Attempts = append(r.Attempts, a)
+		for _, rec := range []*record.Record{a.Record, a.JudgeRec} {
+			if rec != nil {
+				if err := writeRecord(r.RunDir, rec); err != nil {
+					return nil, err
+				}
+			}
+		}
+		fmt.Fprintf(c.Log, "attempt %d: %s %s\n", n, a.Status, a.Problem)
+		if a.Status == "approved" || a.Status == "invalid" {
+			break
+		}
+		feedback = retryFeedback(a)
+	}
+
+	r.Code = NotReady
+	if last := r.Attempts[len(r.Attempts)-1]; last.Status == "approved" {
+		r.Code = Ready
+	}
+	r.Evidence = filepath.Join(r.RunDir, "evidence.md")
+	if err := os.WriteFile(r.Evidence, []byte(Evidence(c, r)), 0o644); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+func attempt(ctx context.Context, c Config, r *Result, n int, spec string, checks []string, feedback string) *Attempt {
+	a := &Attempt{N: n}
+	rec := &record.Record{
+		Schema: record.Schema, ID: lagniappe.NewID(time.Now()), Primitive: "dispatch", Action: "author",
+		StartedAt: time.Now().UTC(),
+		Engine:    record.Engine{ID: c.Author.ID(), Model: c.Model},
+		Subject:   &record.Subject{Spec: filepath.ToSlash(c.SpecPath), Ref: r.Branch},
+	}
+	a.Record = rec
+	finish := func(status, problem string) *Attempt {
+		a.Status, a.Problem = status, problem
+		rec.EndedAt = time.Now().UTC()
+		recStatus := map[string]string{"approved": "ok", "vetoed": "vetoed", "failed": "failed", "invalid": "invalid"}[status]
+		summary := problem
+		if summary == "" {
+			summary = status
+		}
+		rec.Result = record.Result{Status: recStatus, Summary: summary}
+		return a
+	}
+
+	// Author run (REQ-DSP-007, REQ-DSP-008).
+	before, berr := c.Author.Budget(ctx)
+	res, runErr := c.Author.Run(ctx, engine.Request{
+		Prompt: AuthorPrompt(c.SpecPath, spec, checks, feedback), Dir: r.Worktree, Mode: engine.Edit,
+		AllowCommands: checks, Model: c.Model, Timeout: time.Duration(c.MaxMinutes) * time.Minute,
+	})
+	if after, aerr := c.Author.Budget(ctx); berr == nil && aerr == nil && (before != nil || after != nil) {
+		rec.Budget = &record.Budget{Before: entries(before), After: entries(after)}
+	}
+	if res != nil {
+		rec.Usage = &record.Usage{DurationSeconds: res.Duration.Seconds(), Turns: res.Turns, InputTokens: res.InputTokens, OutputTokens: res.OutputTokens}
+		if res.Model != "" {
+			rec.Engine.Model = res.Model
+		}
+		rec.Engine.Version = res.Version
+	}
+
+	// Commit what the author left (REQ-DSP-010).
+	commitErr := commit(ctx, r.Worktree, fmt.Sprintf("gumbo dispatch %s, attempt %d\n\nSpec: %s", r.RunID, n, filepath.ToSlash(c.SpecPath)))
+
+	// Locked checks (REQ-DSP-009).
+	now, _ := os.ReadFile(filepath.Join(r.Worktree, filepath.FromSlash(ChecksFile)))
+	if Hash(now) != r.Hash {
+		rec.Checks = &record.Checks{Hash: r.Hash, Results: []record.CheckResult{}}
+		return finish("invalid", ChecksFile+" changed during the run, so its results can't be trusted")
+	}
+
+	// Gumbo runs the checks itself (REQ-DSP-011).
+	allPass := true
+	for _, line := range checks {
+		res, out := runCheck(ctx, r.Worktree, line, c.CheckTimeout)
+		a.Checks = append(a.Checks, res)
+		a.Outputs = append(a.Outputs, out)
+		allPass = allPass && res.ExitCode == 0
+	}
+	rec.Checks = &record.Checks{Hash: r.Hash, Results: a.Checks}
+
+	switch {
+	case runErr != nil:
+		return finish("failed", "the author run failed: "+runErr.Error())
+	case commitErr != nil:
+		return finish("failed", "committing the author's changes failed: "+commitErr.Error())
+	case !allPass:
+		return finish("failed", "a check failed")
+	}
+
+	// Review (REQ-DSP-012).
+	diff, err := git(ctx, r.Worktree, "diff", r.Base+"..HEAD")
+	if err != nil {
+		return finish("failed", "couldn't diff the branch: "+err.Error())
+	}
+	if len(bytes.TrimSpace(diff)) == 0 {
+		return finish("failed", "the author changed nothing")
+	}
+	out := lagniappe.Judge(ctx, c.Judge, c.Judge.Describe(ctx), lagniappe.Input{
+		SpecPath: filepath.ToSlash(c.SpecPath), Spec: spec, Diff: string(diff), Dir: r.Worktree, Timeout: c.JudgeTimeout,
+	})
+	a.JudgeRec = out.Record
+	a.JudgeRec.Subject.Ref = r.Branch
+	rec.Links = append(rec.Links, out.Record.ID)
+	rec.Verdict = out.Record.Verdict
+	if out.Approved {
+		return finish("approved", "")
+	}
+	a.Reasons = out.Reasons
+	return finish("vetoed", fmt.Sprintf("%s vetoed: %d reasons", c.Judge.ID(), len(out.Reasons)))
+}
+
+// ParseChecks reads one command per line, skipping blanks and # comments (REQ-DSP-001).
+func ParseChecks(b []byte) []string {
+	var out []string
+	for _, line := range strings.Split(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n") {
+		line = strings.TrimSpace(line)
+		if line != "" && !strings.HasPrefix(line, "#") {
+			out = append(out, line)
+		}
+	}
+	return out
+}
+
+// Hash is the lock on the check list: SHA-256 of the file with line endings normalized, so
+// a Windows checkout with autocrlf doesn't count as a change (REQ-DSP-006).
+func Hash(b []byte) string {
+	sum := sha256.Sum256(bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n")))
+	return hex.EncodeToString(sum[:])
+}
+
+// AuthorPrompt is what the author engine is asked to do.
+func AuthorPrompt(specPath, spec string, checks []string, feedback string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, `Build what this spec asks for, in this repository. You are in a git worktree made for this run.
+
+Rules:
+- Change code, tests and docs as the spec requires, and nothing it doesn't ask for.
+- These checks must pass when you finish. You may run exactly these commands, and no others:
+`)
+	for _, c := range checks {
+		fmt.Fprintf(&b, "    %s\n", c)
+	}
+	fmt.Fprintf(&b, `- Don't edit %s: it is locked, and changing it voids the run.
+- Don't commit, push or switch branches. Gumbo commits your changes, runs the checks itself and has
+  another engine review the change against the spec.
+- End with a short summary of what you changed.
+
+The spec is %s. Its text:
+
+<spec>
+%s
+</spec>
+`, ChecksFile, filepath.ToSlash(specPath), spec)
+	if feedback != "" {
+		fmt.Fprintf(&b, "\nThis is your second and last attempt. Your first attempt is already committed on this branch. What went wrong:\n\n%s\n", feedback)
+	}
+	return b.String()
+}
+
+const maxOutput = 4000
+
+func retryFeedback(a *Attempt) string {
+	var b strings.Builder
+	b.WriteString(a.Problem + "\n")
+	for i, res := range a.Checks {
+		if res.ExitCode != 0 {
+			out := a.Outputs[i]
+			if len(out) > maxOutput {
+				out = out[:maxOutput] + "\n[output cut]"
+			}
+			fmt.Fprintf(&b, "\nCheck `%s` failed (exit status %d):\n%s\n", res.Command, res.ExitCode, out)
+		}
+	}
+	if len(a.Reasons) > 0 {
+		b.WriteString("\nThe reviewer's blocking reasons:\n")
+		for _, r := range a.Reasons {
+			fmt.Fprintf(&b, "- %s\n", r)
+		}
+	}
+	return b.String()
+}
+
+// runCheck runs one check line in the platform's shell.
+func runCheck(ctx context.Context, dir, line string, limit time.Duration) (record.CheckResult, string) {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	var cmd *exec.Cmd
+	if runtime.GOOS == "windows" {
+		cmd = exec.CommandContext(ctx, "cmd", "/C", line)
+	} else {
+		cmd = exec.CommandContext(ctx, "sh", "-c", line)
+	}
+	cmd.Dir = dir
+	cmd.Env = engine.CleanEnv(os.Environ())
+	cmd.WaitDelay = 5 * time.Second
+	start := time.Now()
+	out, err := cmd.CombinedOutput()
+	res := record.CheckResult{Command: line, DurationSeconds: time.Since(start).Seconds()}
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+	case ctx.Err() != nil:
+		res.ExitCode = -1
+		out = append(out, []byte(fmt.Sprintf("\n[gumbo: stopped after %s]", limit))...)
+	case errors.As(err, &exit):
+		res.ExitCode = exit.ExitCode()
+	default:
+		res.ExitCode = -1
+		out = append(out, []byte("\n[gumbo: couldn't run: "+err.Error()+"]")...)
+	}
+	return res, strings.TrimSpace(string(out))
+}
+
+// commit records everything in the worktree, with the person's git identity or Gumbo's.
+func commit(ctx context.Context, dir, msg string) error {
+	if _, err := git(ctx, dir, "add", "-A"); err != nil {
+		return err
+	}
+	if _, err := git(ctx, dir, "diff", "--cached", "--quiet"); err == nil {
+		return nil // nothing to commit
+	}
+	args := []string{}
+	if name, _ := git(ctx, dir, "config", "user.name"); len(bytes.TrimSpace(name)) == 0 {
+		args = append(args, "-c", "user.name=Gumbo")
+	}
+	if email, _ := git(ctx, dir, "config", "user.email"); len(bytes.TrimSpace(email)) == 0 {
+		args = append(args, "-c", "user.email=gumbo@localhost")
+	}
+	_, err := git(ctx, dir, append(args, "commit", "-q", "-m", msg)...)
+	return err
+}
+
+func git(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = dir
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return out, fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+	}
+	return out, nil
+}
+
+// ignoreSelf keeps .gumbo out of the person's git status without touching their files.
+func ignoreSelf(dir string) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	p := filepath.Join(dir, ".gitignore")
+	if _, err := os.Stat(p); err == nil {
+		return nil
+	}
+	// Everything here but the checks list, which projects commit, and this file itself.
+	return os.WriteFile(p, []byte("# Gumbo's working files: worktrees and run records.\n/*\n!/checks\n"), 0o644)
+}
+
+func writeRecord(dir string, rec *record.Record) error {
+	if err := rec.Validate(); err != nil {
+		return fmt.Errorf("dispatch built an invalid run record: %w", err)
+	}
+	b, _ := json.MarshalIndent(rec, "", "  ")
+	return os.WriteFile(filepath.Join(dir, rec.ID+".json"), append(b, '\n'), 0o644)
+}
+
+func entries(ws []engine.Window) []record.BudgetEntry {
+	var out []record.BudgetEntry
+	for _, w := range ws {
+		pct := w.RemainingPct
+		e := record.BudgetEntry{Pool: w.Pool, Window: w.Window, RemainingPct: &pct}
+		if !w.ResetsAt.IsZero() {
+			t := w.ResetsAt.UTC()
+			e.ResetsAt = &t
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+// Evidence is the dispatch's evidence file: what a reviewer of the eventual pull request
+// needs, all from what Gumbo saw itself (REQ-DSP-015).
+func Evidence(c Config, r *Result) string {
+	var b strings.Builder
+	state := "NOT READY"
+	if r.Code == Ready {
+		state = "READY for a pull request"
+	}
+	fmt.Fprintf(&b, "# Dispatch %s: %s\n\n", r.RunID, state)
+	fmt.Fprintf(&b, "- Spec: `%s`\n- Base: `%s`\n- Branch: `%s`\n- Worktree: `%s`\n", filepath.ToSlash(c.SpecPath), r.Base, r.Branch, filepath.ToSlash(r.Worktree))
+	fmt.Fprintf(&b, "- Author: %s; judge: %s\n- Checks locked: `%s` (SHA-256 `%s`)\n", c.Author.ID(), c.Judge.ID(), ChecksFile, r.Hash)
+	for _, n := range r.Notices {
+		fmt.Fprintf(&b, "- Note: %s\n", n)
+	}
+	for _, a := range r.Attempts {
+		fmt.Fprintf(&b, "\n## Attempt %d: %s\n\n", a.N, a.Status)
+		if a.Problem != "" {
+			fmt.Fprintf(&b, "%s\n\n", a.Problem)
+		}
+		if len(a.Checks) > 0 {
+			b.WriteString("| Check | Exit | Seconds |\n|---|---|---|\n")
+			for _, ch := range a.Checks {
+				fmt.Fprintf(&b, "| `%s` | %d | %.1f |\n", strings.ReplaceAll(ch.Command, "|", `\|`), ch.ExitCode, ch.DurationSeconds)
+			}
+			b.WriteString("\n")
+		}
+		if a.JudgeRec != nil && a.JudgeRec.Verdict != nil {
+			fmt.Fprintf(&b, "Review by %s: **%s**\n", c.Judge.ID(), a.JudgeRec.Verdict.Decision)
+			for _, reason := range a.JudgeRec.Verdict.Reasons {
+				fmt.Fprintf(&b, "- %s\n", reason)
+			}
+			b.WriteString("\n")
+		}
+		fmt.Fprintf(&b, "Run records: `%s.json`", a.Record.ID)
+		if a.JudgeRec != nil {
+			fmt.Fprintf(&b, ", `%s.json`", a.JudgeRec.ID)
+		}
+		b.WriteString("\n")
+	}
+	return b.String()
+}

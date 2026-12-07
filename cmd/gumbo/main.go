@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Noladev/gumbo/internal/dispatch"
 	"github.com/Noladev/gumbo/internal/engine"
 	"github.com/Noladev/gumbo/internal/hook"
 	"github.com/Noladev/gumbo/internal/lagniappe"
@@ -28,7 +29,7 @@ const usage = `gumbo: a software factory for small teams, on your subscriptions.
 
 Usage:
   gumbo hook <guard> [--host claude-code|antigravity]   run a guardrail (reads the host's hook JSON on stdin)
-                                                      after-tool guards take arguments, (check-after-edit --paths specs -- roux check)
+                                                      after-tool guards take arguments: check-after-edit --paths specs -- roux check
   gumbo pack [--check] [--src plugin] [--out plugins/gumbo]   generate the plugin for every host
   gumbo record validate <file>...                     validate run records
   gumbo engines                                       which engines are installed and logged in
@@ -36,6 +37,10 @@ Usage:
                                                       scope-judge a spec, or a change against it;
                                                       exit 0 approve, 1 veto (errors veto too),
                                                       2 not started (budget below --min-remaining)
+  gumbo dispatch --spec FILE --author ID --judge ID [--base REF] [--max-minutes 30] [--min-remaining PCT]
+                                                      build a spec on a fresh branch; checks, review, one retry;
+                                                      exit 0 ready, 1 not ready, 2 not started
+  gumbo statusline                                    Claude Code status line that records its allowance
   gumbo budget                                        remaining allowance per engine, pool and window
   gumbo ledger [--runs DIR] [--since 168h]            what runs cost, per engine and per spec
   gumbo version
@@ -48,6 +53,14 @@ func main() {
 	}
 	var err error
 	switch os.Args[1] {
+	case "dispatch":
+		var code int
+		code, err = runDispatch(os.Args[2:], os.Stdout)
+		if err == nil {
+			os.Exit(code)
+		}
+	case "statusline":
+		err = runStatusLine(os.Stdin, os.Stdout)
 	case "hook":
 		err = runHook(os.Args[2:], os.Stdin, os.Stdout)
 	case "pack":
@@ -326,6 +339,8 @@ func printBudget(w io.Writer, ids []string, get func(string) (engine.Engine, err
 		switch {
 		case err != nil:
 			fmt.Fprintf(w, "%-12s unknown (%v)\n", id, err)
+		case ws == nil && id == "claude-code":
+			fmt.Fprintf(w, "%-12s unknown (set `gumbo statusline` as Claude Code's status line to record it)\n", id)
 		case ws == nil:
 			fmt.Fprintf(w, "%-12s unknown (the engine doesn't report its allowance)\n", id)
 		}
@@ -333,6 +348,9 @@ func printBudget(w io.Writer, ids []string, get func(string) (engine.Engine, err
 			reset := "not started"
 			if !x.ResetsAt.IsZero() {
 				reset = "resets " + x.ResetsAt.Local().Format("2006-01-02 15:04")
+			}
+			if !x.AsOf.IsZero() {
+				reset += ", as of " + x.AsOf.Local().Format("2006-01-02 15:04")
 			}
 			fmt.Fprintf(w, "%-12s %-24s %-7s %5.1f%% left, %s\n", id, x.Pool, x.Window, x.RemainingPct, reset)
 		}
@@ -357,4 +375,77 @@ func runLedger(args []string, w io.Writer) error {
 	}
 	l.Print(w)
 	return nil
+}
+
+// runStatusLine is Claude Code's status line command (REQ-BUD-006). It always prints a line;
+// a failure to save goes to stderr, never into a broken status line.
+func runStatusLine(in io.Reader, out io.Writer) error {
+	data, err := io.ReadAll(in)
+	if err != nil {
+		return err
+	}
+	line, err := engine.StatusLine(data, time.Now())
+	fmt.Fprintln(out, line)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "gumbo statusline:", err)
+	}
+	return nil
+}
+
+// runDispatch builds one spec on a fresh branch and reports where the evidence is
+// (SPEC-gumbo-dispatch). Exit 0 ready, 1 not ready, 2 not started.
+func runDispatch(args []string, w io.Writer) (int, error) {
+	fs := flag.NewFlagSet("dispatch", flag.ContinueOnError)
+	specPath := fs.String("spec", "", "the approved spec to build, relative to the repo")
+	author := fs.String("author", "", "engine that builds: claude-code or antigravity")
+	judge := fs.String("judge", "", "engine that reviews; must differ from --author")
+	base := fs.String("base", "", "commit to branch from (default: the current commit)")
+	maxMinutes := fs.Int("max-minutes", 30, "time limit for each author run")
+	minRemaining := fs.Float64("min-remaining", 0, "don't start if any allowance window has less than this percentage left")
+	model := fs.String("model", "", "author model (the engine's default otherwise)")
+	if err := fs.Parse(args); err != nil {
+		return 0, err
+	}
+	if *specPath == "" || *author == "" || *judge == "" {
+		return 0, fmt.Errorf("dispatch: --spec, --author and --judge are required")
+	}
+	if *minRemaining < 0 || *minRemaining > 100 {
+		return 0, fmt.Errorf("dispatch: --min-remaining must be between 0 and 100")
+	}
+	a, err := getEngine(*author)
+	if err != nil {
+		return 0, err
+	}
+	j, err := getEngine(*judge)
+	if err != nil {
+		return 0, err
+	}
+	top, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		return 0, fmt.Errorf("dispatch: run it inside a git repository: %v", err)
+	}
+	repo := filepath.FromSlash(strings.TrimSpace(string(top)))
+	spec := *specPath
+	if abs, err := filepath.Abs(spec); err == nil {
+		if rel, err := filepath.Rel(repo, abs); err == nil && !strings.HasPrefix(rel, "..") {
+			spec = rel
+		}
+	}
+	r, err := dispatch.Run(context.Background(), dispatch.Config{
+		Repo: repo, SpecPath: filepath.ToSlash(spec), Author: a, Judge: j, Base: *base,
+		MaxMinutes: *maxMinutes, MinRemaining: *minRemaining, Model: *model, Log: w,
+	})
+	if err != nil {
+		return 0, err
+	}
+	for _, n := range r.Notices {
+		fmt.Fprintln(w, "note:", n)
+	}
+	if r.Code == dispatch.NotStarted {
+		fmt.Fprintln(w, "NOT STARTED:", r.Refused)
+		return r.Code, nil
+	}
+	state := map[int]string{dispatch.Ready: "READY", dispatch.NotReady: "NOT READY"}[r.Code]
+	fmt.Fprintf(w, "%s: branch %s (worktree %s)\nevidence: %s\n", state, r.Branch, filepath.ToSlash(r.Worktree), filepath.ToSlash(r.Evidence))
+	return r.Code, nil
 }

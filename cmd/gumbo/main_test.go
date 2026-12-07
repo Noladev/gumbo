@@ -32,15 +32,16 @@ func low() []engine.Window {
 	return []engine.Window{{Pool: "Gemini Models", Window: "5h", RemainingPct: 5, ResetsAt: time.Date(2026, 12, 7, 21, 0, 0, 0, time.UTC)}}
 }
 
-// SPEC-gumbo-ledger SCN-001. Covers REQ-BUD-001, REQ-BUD-002.
+// SPEC-gumbo-ledger SCN-001, SCN-005. Covers REQ-BUD-001, REQ-BUD-002, REQ-BUD-009.
 func TestPrintBudget(t *testing.T) {
 	engs := map[string]engine.Engine{
 		"claude-code": &stub{id: "claude-code"},
 		"antigravity": &stub{id: "antigravity", ws: []engine.Window{{Pool: "Gemini Models", Window: "5h", RemainingPct: 40, ResetsAt: time.Now().Add(time.Hour)}}},
+		"saved":       &stub{id: "saved", ws: []engine.Window{{Pool: "Claude", Window: "5h", RemainingPct: 70, ResetsAt: time.Now().Add(time.Hour), AsOf: time.Now()}}},
 	}
 	var out bytes.Buffer
-	printBudget(&out, []string{"claude-code", "antigravity"}, func(id string) (engine.Engine, error) { return engs[id], nil })
-	for _, want := range []string{"claude-code  unknown", "antigravity  Gemini Models", "5h", "40.0% left, resets "} {
+	printBudget(&out, []string{"claude-code", "antigravity", "saved"}, func(id string) (engine.Engine, error) { return engs[id], nil })
+	for _, want := range []string{"claude-code  unknown", "antigravity  Gemini Models", "5h", "40.0% left, resets ", "70.0% left", ", as of "} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("output lacks %q:\n%s", want, out.String())
 		}

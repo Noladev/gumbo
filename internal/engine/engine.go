@@ -17,6 +17,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -73,6 +75,7 @@ type Window struct {
 	Window       string    // e.g. "5h", "weekly"
 	RemainingPct float64   // 0-100
 	ResetsAt     time.Time // zero when the engine doesn't say or the window hasn't started
+	AsOf         time.Time // when the reading was taken, if not just now (a saved snapshot)
 }
 
 // Engine is one coding agent CLI.
@@ -134,10 +137,45 @@ func CleanEnv(env []string) []string {
 
 // command builds an exec.Cmd with a clean environment in the request's directory.
 func command(ctx context.Context, dir, bin string, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, bin, args...)
+	path, shim := resolve(bin, runtime.GOOS, os.Getenv("PATH"), exec.LookPath, fileExists)
+	cmd := exec.CommandContext(ctx, path, args...)
 	cmd.Dir = dir
 	cmd.Env = CleanEnv(os.Environ())
+	if shim {
+		for _, a := range args {
+			if strings.ContainsAny(a, "\r\n") {
+				// cmd.exe ends a batch file's command line at the first newline, silently
+				// dropping every argument after it (found when a prompt lost --output-format).
+				cmd.Err = fmt.Errorf("%s is a batch-file shim, which can't take multi-line arguments; install the engine's .exe or put it first on PATH", path)
+				break
+			}
+		}
+	}
 	return cmd
+}
+
+// resolve finds bin like exec.LookPath, but on Windows prefers a real .exe anywhere on PATH
+// over a .cmd or .bat shim (npm installs both). shim reports a batch file that remains.
+func resolve(bin, goos, pathEnv string, look func(string) (string, error), exists func(string) bool) (string, bool) {
+	found, err := look(bin)
+	if goos != "windows" || err != nil || strings.ContainsAny(bin, `\/`) {
+		return bin, false
+	}
+	ext := strings.ToLower(filepath.Ext(found))
+	if ext != ".cmd" && ext != ".bat" {
+		return found, false
+	}
+	for _, d := range filepath.SplitList(pathEnv) {
+		if exe := filepath.Join(d, bin+".exe"); d != "" && exists(exe) {
+			return exe, false
+		}
+	}
+	return found, true
+}
+
+func fileExists(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && !st.IsDir()
 }
 
 // runJSON runs a command and returns its stdout, with stderr folded into any error.

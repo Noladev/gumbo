@@ -23,12 +23,12 @@ func (c *Claude) args(req Request) []string {
 	if req.Mode == Edit {
 		tools = claudeEditTools
 		for _, cmd := range req.AllowCommands {
-			tools = append(tools, "Bash("+cmd+")")
+			tools = append(tools, "Bash("+cmd+")", "PowerShell("+cmd+")") // PowerShell: the shell tool on Windows
 		}
 	}
 	args = append(args, "--allowedTools", strings.Join(tools, ","))
 	if req.Mode == ReadOnly {
-		args = append(args, "--disallowedTools", "Bash,Write,Edit,NotebookEdit")
+		args = append(args, "--disallowedTools", "Bash,PowerShell,Write,Edit,NotebookEdit")
 	}
 	if len(req.Schema) > 0 {
 		args = append(args, "--json-schema", string(req.Schema))
@@ -138,9 +138,9 @@ func parseClaudeAuth(out []byte, now time.Time) Info {
 	return info
 }
 
-// Budget is unknown for Claude Code: no command reports the remaining allowance; only the
-// statusline sees it (REQ-BUD-002).
-func (c *Claude) Budget(context.Context) ([]Window, error) { return nil, nil }
+// Budget is what Claude Code's status line last saw (see StatusLine), or unknown when
+// `gumbo statusline` has never run as its status line.
+func (c *Claude) Budget(context.Context) ([]Window, error) { return claudeBudget(time.Now()) }
 
 func (c *Claude) Describe(ctx context.Context) Info {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
