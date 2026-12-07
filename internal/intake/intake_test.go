@@ -214,6 +214,27 @@ func TestIntakeNoSpecOrNoStart(t *testing.T) {
 	}
 }
 
+// A dispatch that ran but isn't ready leaves the issue failed, with the draft's link. Covers REQ-INT-009.
+func TestIntakeDispatchNotReady(t *testing.T) {
+	dir := repo(t)
+	tr := newTracker(Issue{Number: 1, Body: "Spec: specs/a.md", Labels: []string{"approved"}, CreatedAt: old},
+		Issue{Number: 2, Body: "Spec: specs", Labels: []string{"approved"}, CreatedAt: newer})
+	tr.approver[1], tr.approver[2] = "maint", "maint"
+	notReady := ready
+	notReady.Code = dispatch.NotReady
+	d := &fakeDispatch{result: notReady}
+	var log bytes.Buffer
+	code, err := Run(context.Background(), Config{Repo: dir, Tracker: tr, Dispatch: d.run, Limit: 2, Log: &log})
+	if err != nil || code != NotOK || strings.Join(tr.history[1], " ") != "+gumbo:building +gumbo:failed -gumbo:building" ||
+		!strings.Contains(tr.comments[1][0], "isn't ready") || !strings.Contains(tr.comments[1][0], ready.PR) {
+		t.Fatalf("code %d, history %v, comments %q", code, tr.history[1], tr.comments[1])
+	}
+	// A folder isn't a spec.
+	if len(d.configs) != 1 || !strings.Contains(tr.comments[2][0], "couldn't find `specs`") {
+		t.Fatalf("folder as spec: dispatches %d, comments %q", len(d.configs), tr.comments[2])
+	}
+}
+
 // SPEC-gumbo-intake SCN-004. Covers REQ-INT-004.
 func TestIntakeNeedsTheDefaultBranch(t *testing.T) {
 	dir := repo(t)
