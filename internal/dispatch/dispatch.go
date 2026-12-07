@@ -508,7 +508,13 @@ func Evidence(c Config, r *Result) string {
 		state = "READY, waiting for CI"
 	}
 	fmt.Fprintf(&b, "# Dispatch %s: %s\n\n", r.RunID, state)
-	fmt.Fprintf(&b, "- Spec: `%s`\n- Base: `%s`\n- Branch: `%s`\n- Worktree: `%s`\n", filepath.ToSlash(c.SpecPath), r.Base, r.Branch, filepath.ToSlash(r.Worktree))
+	// Relative to the repository: the evidence becomes a pull request's description, which must
+	// not carry the person's local paths.
+	wt, err := filepath.Rel(c.Repo, r.Worktree)
+	if err != nil {
+		wt = filepath.Join(".gumbo", "worktrees", r.RunID)
+	}
+	fmt.Fprintf(&b, "- Spec: `%s`\n- Base: `%s`\n- Branch: `%s`\n- Worktree: `%s`\n", filepath.ToSlash(c.SpecPath), r.Base, r.Branch, filepath.ToSlash(wt))
 	fmt.Fprintf(&b, "- Author: %s; judge: %s\n- Checks locked: `%s` (SHA-256 `%s`)\n", c.Author.ID(), c.Judge.ID(), ChecksFile, r.Hash)
 	if r.PR != "" {
 		fmt.Fprintf(&b, "- Pull request: %s into `%s`\n", r.PR, r.PRBase)
