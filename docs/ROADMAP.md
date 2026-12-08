@@ -167,10 +167,9 @@ SPEC-gumbo-ci-ignore, and `gumbo intake` took it, built both of its tasks in one
 (Claude Code authoring, Antigravity reviewing), opened a pull request that closes the issue, saw all
 nine CI jobs pass, marked it ready, and labelled and commented on the issue. It found one race: a
 review bot (CodeRabbit) registered its check after every other check had passed, so Gumbo called CI
-passed without it. Roux's trace now skips hidden folders, so dispatch
-worktrees under `.gumbo/` don't break a checkout's own trace.
-**Open:** checks that register late (wait out the grace period before calling CI passed); crash
-recovery and running several dispatches; the cheaper-model experiment.
+passed without it; a pass now waits out the two-minute grace period (REQ-DPR-015). Roux's trace
+now skips hidden folders, so dispatch worktrees under `.gumbo/` don't break a checkout's own trace.
+**Open:** crash recovery and running several dispatches; the cheaper-model experiment.
 
 [roux-tasks]: https://github.com/Noladev/firstroux/blob/main/specs/roux-tasks.md
 
