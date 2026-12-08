@@ -58,7 +58,7 @@ Then the dispatch ignores CodeRabbit
 ## Tasks
 
 - [x] **TASK-1**: Ignore named checks in the dispatcher's CI wait and list them in the evidence. Covers: REQ-CIG-001, REQ-CIG-002, REQ-CIG-003
-- [ ] **TASK-2**: Let intake take `--ci-ignore` and pass it to each dispatch. Covers: REQ-CIG-004
+- [x] **TASK-2**: Let intake take `--ci-ignore` and pass it to each dispatch. Covers: REQ-CIG-004
 
 ## Ruling
 
