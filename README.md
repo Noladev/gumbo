@@ -64,6 +64,33 @@ you can adopt one without the rest. A spec is just a file: Gumbo doesn't parse i
 can write specs with Roux, your own template, or plain prose. See [primitives/README.md](primitives/README.md) for
 how a primitive incubates here and when it graduates to its own repo.
 
+## Try it
+
+You need Go, git, and the engines you use, each installed and logged in with your own account:
+[Claude Code](https://claude.com/claude-code) (`claude`), Antigravity (`agy`), and for pull requests
+the GitHub CLI (`gh`). Gumbo finds them on your PATH (or set `GUMBO_CLAUDE_BIN` / `GUMBO_AGY_BIN`)
+and keeps its own state per user in `~/.gumbo` (or `GUMBO_HOME`). It never asks for an API key.
+
+```sh
+go install github.com/Noladev/gumbo/cmd/gumbo@latest
+gumbo engines        # which engines are installed and logged in
+gumbo budget         # how much of each subscription window is left
+```
+
+Claude Code only reports its allowance to its status line, so for `gumbo budget` to see it, set
+the status line in your Claude Code settings to `{"type": "command", "command": "gumbo statusline"}`.
+
+Then, in a repo of yours:
+
+```sh
+gumbo lagniappe --engine antigravity --spec specs/my-feature.md --base main   # judge a change
+gumbo dispatch --spec specs/my-feature.md --author claude-code --judge antigravity --pr
+gumbo intake --author claude-code --judge antigravity   # the oldest issue a maintainer labelled `approved`
+```
+
+A dispatch runs the commands listed in `.gumbo/checks` (one per line) and locks them, so the author
+can't change what it is measured by. `gumbo` with no arguments lists every command.
+
 ## License
 
 [Apache-2.0](LICENSE)
