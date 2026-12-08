@@ -48,6 +48,7 @@ type Subject struct {
 	Ref   string `json:"ref,omitempty"`
 	Issue string `json:"issue,omitempty"`
 	Spec  string `json:"spec,omitempty"`
+	Task  string `json:"task,omitempty"` // the spec's task, when built by task
 }
 
 type Budget struct {

@@ -190,6 +190,122 @@ func TestDispatchPRNoCI(t *testing.T) {
 	}
 }
 
+// SPEC-gumbo-ci-ignore SCN-001. Covers REQ-CIG-001, REQ-CIG-002.
+func TestDispatchPRIgnoresNamedChecks(t *testing.T) {
+	cases := map[string]string{"pending": CIPending, "failed": CIFail}
+	for name, bucket := range cases {
+		dir := repo(t, passCheck+"\n")
+		withOrigin(t, dir)
+		forge := &fakeForge{ci: func(int) []CICheck {
+			return []CICheck{
+				{Name: "test", Bucket: CIPass, Link: "https://example.invalid/actions/runs/1/job/2"},
+				{Name: "CodeRabbit", Bucket: bucket},
+				{Name: "CodeRabbit", Bucket: bucket},
+			}
+		}}
+		r, err := Run(context.Background(), Config{
+			Repo: dir, SpecPath: "specs/a.md", Author: &fake{id: "author", do: writes("pass.txt")},
+			Judge: &fake{id: "judge", verdict: approve}, PR: true, Forge: forge,
+			CIGrace: 50 * time.Millisecond, CIPoll: 2 * time.Millisecond, CIIgnore: []string{"CodeRabbit"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ev, _ := os.ReadFile(r.Evidence)
+		if r.Code != Ready || !forge.ready || len(r.CI) != 1 || r.CI[0].Outcome != "passed" || ciRounds(r) != 0 {
+			t.Fatalf("%s: code %d, ready %v, CI %+v:\n%s", name, r.Code, forge.ready, r.CI, ev)
+		}
+		for _, want := range []string{"CI after push 1: passed", "| pass |"} {
+			if !strings.Contains(string(ev), want) {
+				t.Fatalf("%s: evidence lacks %q:\n%s", name, want, ev)
+			}
+		}
+		if strings.Count(string(ev), "| CodeRabbit | ignored |") != 2 {
+			t.Fatalf("%s: evidence doesn't list each ignored check as ignored:\n%s", name, ev)
+		}
+	}
+}
+
+// Covers REQ-CIG-001: names match exactly, and an unignored check still decides.
+func TestDispatchPRIgnoreIsExact(t *testing.T) {
+	dir := repo(t, passCheck+"\n")
+	withOrigin(t, dir)
+	forge := &fakeForge{ci: func(int) []CICheck {
+		return []CICheck{{Name: "test", Bucket: CIPass}, {Name: "CodeRabbit review", Bucket: CIFail}}
+	}}
+	r, err := Run(context.Background(), Config{
+		Repo: dir, SpecPath: "specs/a.md", Author: &fake{id: "author", do: writes("pass.txt")},
+		Judge: &fake{id: "judge", verdict: approve}, PR: true, Forge: forge,
+		CIGrace: 50 * time.Millisecond, CIPoll: 2 * time.Millisecond, CIIgnore: []string{"CodeRabbit", "coderabbit review"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Code != NotReady || r.CI[0].Outcome != "failed" || r.CI[0].Checks[1].Bucket != CIFail {
+		t.Fatalf("code %d, CI %+v", r.Code, r.CI[0])
+	}
+}
+
+// SPEC-gumbo-ci-ignore SCN-002. Covers REQ-CIG-003.
+func TestDispatchPROnlyIgnoredChecks(t *testing.T) {
+	dir := repo(t, passCheck+"\n")
+	withOrigin(t, dir)
+	forge := &fakeForge{ci: func(int) []CICheck { return []CICheck{{Name: "CodeRabbit", Bucket: CIFail}} }}
+	r, err := Run(context.Background(), Config{
+		Repo: dir, SpecPath: "specs/a.md", Author: &fake{id: "author", do: writes("pass.txt")},
+		Judge: &fake{id: "judge", verdict: approve}, PR: true, Forge: forge,
+		CIGrace: 50 * time.Millisecond, CIPoll: 2 * time.Millisecond, CIIgnore: []string{"CodeRabbit"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev, _ := os.ReadFile(r.Evidence)
+	if r.Code != Ready || !forge.ready || !strings.Contains(string(ev), "CI after push 1: no CI") ||
+		!strings.Contains(string(ev), "| CodeRabbit | ignored |") {
+		t.Fatalf("code %d, ready %v:\n%s", r.Code, forge.ready, ev)
+	}
+}
+
+// Covers REQ-CIG-001: --ci-ignore is a comma-separated list of names.
+func TestParseCIIgnore(t *testing.T) {
+	got := ParseCIIgnore("CodeRabbit, lint bot,,")
+	if len(got) != 2 || got[0] != "CodeRabbit" || got[1] != "lint bot" {
+		t.Fatalf("%q", got)
+	}
+	if ParseCIIgnore("") != nil {
+		t.Fatal("no names must ignore nothing")
+	}
+}
+
+// SPEC-gumbo-dispatch-pr SCN-006. Covers REQ-DPR-015.
+func TestDispatchPRLateCheck(t *testing.T) {
+	dir := repo(t, passCheck+"\n")
+	withOrigin(t, dir)
+	polls := 0
+	forge := &fakeForge{ci: func(push int) []CICheck {
+		if push > 1 {
+			return passing(push)
+		}
+		polls++
+		cs := passing(push)
+		if polls > 1 { // the bot's check is missing from the first poll only
+			cs = append(cs, CICheck{Name: "review-bot", Bucket: CIFail})
+		}
+		return cs
+	}}
+	author := &fake{id: "author", do: func(n int, req engine.Request) error {
+		if n == 1 {
+			return writes("pass.txt")(n, req)
+		}
+		return writes("fix.txt")(n, req)
+	}}
+	r := prDispatch(t, dir, "", author, forge)
+	ev, _ := os.ReadFile(r.Evidence)
+	if !strings.Contains(string(ev), "CI after push 1: failed") || ciRounds(r) != 1 {
+		t.Fatalf("a late failing check was missed; rounds %d:\n%s", ciRounds(r), ev)
+	}
+}
+
 // SPEC-gumbo-dispatch-pr SCN-005. Covers REQ-DPR-001, REQ-DPR-002.
 func TestDispatchPRRefuses(t *testing.T) {
 	cases := map[string]struct {

@@ -154,9 +154,25 @@ person in the loop. The live run found two things. A ruled spec can't land on ma
 code, because `roux check --trace` fails on untested requirements, so the spec went on its own
 branch and the pull request went into that branch. And the evidence named the worktree by its
 absolute local path, which a public pull request must not carry; it is now relative.
-**Open:** opening the pull request into a different branch than the one the dispatch started
-from (so spec and code land on main together); splitting a spec into tasks; the cheaper-model
-experiment.
+**Tasks and intake (2026-12-07).** A Roux spec may end with a `Tasks` section, one line per thin
+slice, each covering requirements ([SPEC-roux-tasks][roux-tasks]). Requirements of unfinished tasks
+don't need tests yet, so a spec with tasks lands on main before its code, which removes the
+workaround PR #1 needed. With `.gumbo/tasks` naming `roux tasks`, the dispatcher builds a spec task
+by task, each a full attempt with its own checks, a review scoped to the task's change, and one
+retry, and confirms each task reports done (SPEC-gumbo-dispatch-tasks). `gumbo intake` takes the
+oldest open issue labelled `approved` by someone with write access, dispatches the spec its
+`Spec:` line names with `--pr`, and reports back on the issue with a comment and `gumbo:` labels
+(SPEC-gumbo-intake). First live run (2026-12-08): the owner approved an issue naming
+SPEC-gumbo-ci-ignore, and `gumbo intake` took it, built both of its tasks in one attempt each
+(Claude Code authoring, Antigravity reviewing), opened a pull request that closes the issue, saw all
+nine CI jobs pass, marked it ready, and labelled and commented on the issue. It found one race: a
+review bot (CodeRabbit) registered its check after every other check had passed, so Gumbo called CI
+passed without it. Roux's trace now skips hidden folders, so dispatch
+worktrees under `.gumbo/` don't break a checkout's own trace.
+**Open:** checks that register late (wait out the grace period before calling CI passed); crash
+recovery and running several dispatches; the cheaper-model experiment.
+
+[roux-tasks]: https://github.com/Noladev/firstroux/blob/main/specs/roux-tasks.md
 
 ## M5. Executable all the way
 

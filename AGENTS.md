@@ -18,6 +18,9 @@ for the engine and platform rules, [docs/ROADMAP.md](docs/ROADMAP.md) for what's
 - What runs cost, per engine and spec: `go run ./cmd/gumbo ledger --since 168h`
 - Build a spec on a fresh branch (checks from `.gumbo/checks`, review by the other engine):
   `go run ./cmd/gumbo dispatch --spec <file> --author claude-code --judge antigravity`
+  (task by task when `.gumbo/tasks` names a tasks command, such as `roux tasks`)
+- Take the oldest approved issue (label `approved`, a `Spec: <path>` line) to a pull request:
+  `go run ./cmd/gumbo intake --author claude-code --judge antigravity`
 - See the checks a dispatch locks, and their hash: `go run ./cmd/gumbo checks`; run them as a
   dispatch does: `go run ./cmd/gumbo checks --run`
 - Specs (Roux format) and their test trace: `go run github.com/Noladev/firstroux/cmd/roux@<commit in ci.yml> check --trace .`
@@ -25,7 +28,7 @@ for the engine and platform rules, [docs/ROADMAP.md](docs/ROADMAP.md) for what's
 ## Layout
 
 - `cmd/gumbo/`: the `gumbo` CLI.
-- `internal/`: packages behind the CLI (`dispatch`, `engine`, `hook`, `lagniappe`, `ledger`, `pack`, `record`).
+- `internal/`: packages behind the CLI (`dispatch`, `engine`, `hook`, `intake`, `lagniappe`, `ledger`, `pack`, `record`).
 - `specs/`: Gumbo's own specs, in Roux's format. Tests name the requirements they cover.
 - `plugin/`: **the one source** for the Gumbo plugin (manifest, skills, hook definitions).
 - `plugins/gumbo/`: **generated** plugin for Claude Code and Antigravity. Never edit by hand; edit
