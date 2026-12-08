@@ -30,6 +30,9 @@ const (
 	CICancel  = "cancel"
 )
 
+// CIIgnored is the result the evidence gives a check named by --ci-ignore (REQ-CIG-002).
+const CIIgnored = "ignored"
+
 // CICheck is one CI check on the pull request's head commit.
 type CICheck struct {
 	Name   string `json:"name"`
@@ -158,17 +161,28 @@ func push(ctx context.Context, r *Result) (string, error) {
 func waitCI(ctx context.Context, c Config, r *Result, round int, sha string) *CIWait {
 	w := &CIWait{Round: round}
 	start := time.Now()
+	counted := 0 // the checks in w.Checks that aren't ignored
 	for {
 		cs, err := c.Forge.Checks(ctx, r.Worktree, r.PR, sha)
 		if err != nil {
 			w.Note = "last error reading checks: " + err.Error()
 		} else {
+			// Ignored checks stay in the list, for the evidence, but decide nothing
+			// (REQ-CIG-001, REQ-CIG-002).
+			counted = 0
+			for i := range cs {
+				if ignored(c.CIIgnore, cs[i].Name) {
+					cs[i].Bucket = CIIgnored
+				} else {
+					counted++
+				}
+			}
 			w.Checks, w.Note = cs, ""
-			if len(cs) > 0 && !anyBucket(cs, CIPending) {
+			if counted > 0 && !anyBucket(cs, CIPending) {
 				// Strict: only pass and skipping count as passing.
 				w.Outcome = "passed"
 				for _, ch := range cs {
-					if ch.Bucket != CIPass && ch.Bucket != CISkip {
+					if ch.Bucket != CIPass && ch.Bucket != CISkip && ch.Bucket != CIIgnored {
 						w.Outcome = "failed"
 					}
 				}
@@ -177,7 +191,8 @@ func waitCI(ctx context.Context, c Config, r *Result, round int, sha string) *CI
 		}
 		elapsed := time.Since(start)
 		switch {
-		case len(w.Checks) == 0 && err == nil && elapsed >= c.CIGrace:
+		// Only ignored checks is no CI too (REQ-CIG-003).
+		case counted == 0 && err == nil && elapsed >= c.CIGrace:
 			w.Outcome = "no CI"
 			return w
 		case elapsed >= time.Duration(c.CIMinutes)*time.Minute:
@@ -191,6 +206,27 @@ func waitCI(ctx context.Context, c Config, r *Result, round int, sha string) *CI
 		case <-time.After(c.CIPoll):
 		}
 	}
+}
+
+// ParseCIIgnore reads --ci-ignore: check names separated by commas (REQ-CIG-001).
+func ParseCIIgnore(s string) []string {
+	var names []string
+	for _, n := range strings.Split(s, ",") {
+		if n = strings.TrimSpace(n); n != "" {
+			names = append(names, n)
+		}
+	}
+	return names
+}
+
+// ignored says whether name is exactly one of the names to ignore.
+func ignored(names []string, name string) bool {
+	for _, n := range names {
+		if n == name {
+			return true
+		}
+	}
+	return false
 }
 
 func anyBucket(cs []CICheck, bucket string) bool {
@@ -207,7 +243,7 @@ func ciFeedback(ctx context.Context, c Config, r *Result, w *CIWait, round int) 
 	var b strings.Builder
 	fmt.Fprintf(&b, "Your change is pushed, and CI failed on its pull request. This is CI round %d of %d, with no retry. Your earlier work is committed on this branch; fix what CI reports.\n", round, MaxCIRounds)
 	for _, ch := range w.Checks {
-		if ch.Bucket == CIPass || ch.Bucket == CISkip {
+		if ch.Bucket == CIPass || ch.Bucket == CISkip || ch.Bucket == CIIgnored {
 			continue
 		}
 		log, err := c.Forge.FailedLog(ctx, r.Worktree, ch)

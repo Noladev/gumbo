@@ -39,10 +39,11 @@ Usage:
                                                       exit 0 approve, 1 veto (errors veto too),
                                                       2 not started (budget below --min-remaining)
   gumbo dispatch --spec FILE --author ID --judge ID [--base REF] [--max-minutes 30] [--min-remaining PCT]
-                 [--pr [--ci-minutes 30]]
+                 [--pr [--ci-minutes 30] [--ci-ignore NAME,NAME]]
                                                       build a spec on a fresh branch; checks, review, one retry;
                                                       --pr pushes, opens a draft pull request and sends CI
                                                       failures back to the author at most twice;
+                                                      --ci-ignore names CI checks it doesn't wait for;
                                                       exit 0 ready, 1 not ready, 2 not started
   gumbo intake --author ID --judge ID [--label approved] [--limit 1] [--max-minutes 30]
                [--min-remaining PCT] [--ci-minutes 30] [--model M]
@@ -420,6 +421,7 @@ func runDispatch(args []string, w io.Writer) (int, error) {
 	model := fs.String("model", "", "author model (the engine's default otherwise)")
 	pr := fs.Bool("pr", false, "when ready, push the branch, open a draft pull request and wait for CI")
 	ciMinutes := fs.Int("ci-minutes", 30, "longest wait for CI after each push (with --pr)")
+	ciIgnore := fs.String("ci-ignore", "", "CI checks to neither wait for nor judge by: exact names, comma-separated (with --pr)")
 	if err := fs.Parse(args); err != nil {
 		return 0, err
 	}
@@ -454,7 +456,7 @@ func runDispatch(args []string, w io.Writer) (int, error) {
 	r, err := dispatch.Run(context.Background(), dispatch.Config{
 		Repo: repo, SpecPath: filepath.ToSlash(spec), Author: a, Judge: j, Base: *base,
 		MaxMinutes: *maxMinutes, MinRemaining: *minRemaining, Model: *model, Log: w,
-		PR: *pr, Forge: dispatch.GitHub{}, CIMinutes: *ciMinutes,
+		PR: *pr, Forge: dispatch.GitHub{}, CIMinutes: *ciMinutes, CIIgnore: dispatch.ParseCIIgnore(*ciIgnore),
 	})
 	if err != nil {
 		return 0, err

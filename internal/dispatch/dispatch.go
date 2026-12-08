@@ -61,6 +61,7 @@ type Config struct {
 	CIMinutes int           // the longest wait for CI after a push; 0 means 30
 	CIGrace   time.Duration // no check by then means no CI; 0 means 2 minutes
 	CIPoll    time.Duration // 0 means 15 seconds
+	CIIgnore  []string      // exact names of CI checks neither waited for nor judged by (SPEC-gumbo-ci-ignore)
 }
 
 // Attempt is one author run and what followed it.
