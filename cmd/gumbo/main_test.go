@@ -72,6 +72,26 @@ func TestLagniappeGuardExitsTwo(t *testing.T) {
 	}
 }
 
+// SPEC-gumbo-ci-ignore SCN-003: `gumbo intake --ci-ignore` reaches the configuration every
+// dispatch is made from. Covers REQ-CIG-004.
+func TestIntakeTakesCIIgnore(t *testing.T) {
+	getEngine = func(id string) (engine.Engine, error) { return &stub{id: id}, nil }
+	t.Cleanup(func() { getEngine = engine.Get })
+
+	var out bytes.Buffer
+	c, err := intakeConfig([]string{"--author", "claude-code", "--judge", "antigravity", "--ci-ignore", "CodeRabbit,lint bot"}, &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Template.CIIgnore; len(got) != 2 || got[0] != "CodeRabbit" || got[1] != "lint bot" {
+		t.Fatalf("CIIgnore: %q", got)
+	}
+	c, err = intakeConfig([]string{"--author", "claude-code", "--judge", "antigravity"}, &out)
+	if err != nil || len(c.Template.CIIgnore) != 0 {
+		t.Fatalf("without --ci-ignore: %q, err %v", c.Template.CIIgnore, err)
+	}
+}
+
 // SPEC-gumbo-check-hook SCN-004. Covers REQ-HKC-006.
 func TestHookPassesArgsAndNeverFails(t *testing.T) {
 	cwd := t.TempDir()
