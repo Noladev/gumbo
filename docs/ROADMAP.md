@@ -162,11 +162,15 @@ by task, each a full attempt with its own checks, a review scoped to the task's 
 retry, and confirms each task reports done (SPEC-gumbo-dispatch-tasks). `gumbo intake` takes the
 oldest open issue labelled `approved` by someone with write access, dispatches the spec its
 `Spec:` line names with `--pr`, and reports back on the issue with a comment and `gumbo:` labels
-(SPEC-gumbo-intake). Both are tested with fakes; the first live intake waits on a person approving
-an issue, since that approval is the gate. Roux's trace now skips hidden folders, so dispatch
+(SPEC-gumbo-intake). First live run (2026-12-08): the owner approved an issue naming
+SPEC-gumbo-ci-ignore, and `gumbo intake` took it, built both of its tasks in one attempt each
+(Claude Code authoring, Antigravity reviewing), opened a pull request that closes the issue, saw all
+nine CI jobs pass, marked it ready, and labelled and commented on the issue. It found one race: a
+review bot (CodeRabbit) registered its check after every other check had passed, so Gumbo called CI
+passed without it. Roux's trace now skips hidden folders, so dispatch
 worktrees under `.gumbo/` don't break a checkout's own trace.
-**Open:** a live intake run; `--ci-ignore` for review bots (SPEC-gumbo-ci-ignore, ruled, waiting
-on that run); crash recovery and running several dispatches; the cheaper-model experiment.
+**Open:** checks that register late (wait out the grace period before calling CI passed); crash
+recovery and running several dispatches; the cheaper-model experiment.
 
 [roux-tasks]: https://github.com/Noladev/firstroux/blob/main/specs/roux-tasks.md
 

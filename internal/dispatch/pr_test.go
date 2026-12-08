@@ -277,6 +277,35 @@ func TestParseCIIgnore(t *testing.T) {
 	}
 }
 
+// SPEC-gumbo-dispatch-pr SCN-006. Covers REQ-DPR-015.
+func TestDispatchPRLateCheck(t *testing.T) {
+	dir := repo(t, passCheck+"\n")
+	withOrigin(t, dir)
+	polls := 0
+	forge := &fakeForge{ci: func(push int) []CICheck {
+		if push > 1 {
+			return passing(push)
+		}
+		polls++
+		cs := passing(push)
+		if polls > 1 { // the bot's check is missing from the first poll only
+			cs = append(cs, CICheck{Name: "review-bot", Bucket: CIFail})
+		}
+		return cs
+	}}
+	author := &fake{id: "author", do: func(n int, req engine.Request) error {
+		if n == 1 {
+			return writes("pass.txt")(n, req)
+		}
+		return writes("fix.txt")(n, req)
+	}}
+	r := prDispatch(t, dir, "", author, forge)
+	ev, _ := os.ReadFile(r.Evidence)
+	if !strings.Contains(string(ev), "CI after push 1: failed") || ciRounds(r) != 1 {
+		t.Fatalf("a late failing check was missed; rounds %d:\n%s", ciRounds(r), ev)
+	}
+}
+
 // SPEC-gumbo-dispatch-pr SCN-005. Covers REQ-DPR-001, REQ-DPR-002.
 func TestDispatchPRRefuses(t *testing.T) {
 	cases := map[string]struct {
