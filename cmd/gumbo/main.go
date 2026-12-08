@@ -45,6 +45,9 @@ Usage:
                                                       failures back to the author at most twice;
                                                       --ci-ignore names CI checks it doesn't wait for;
                                                       exit 0 ready, 1 not ready, 2 not started
+  gumbo checks [--run]                                print the commands in .gumbo/checks and their lock hash;
+                                                      --run runs them as a dispatch does, in the repo's top level;
+                                                      exit 0 listed or all passed, 1 a check failed, 2 no checks
   gumbo intake --author ID --judge ID [--label approved] [--limit 1] [--max-minutes 30]
                [--min-remaining PCT] [--ci-minutes 30] [--ci-ignore NAME,NAME] [--model M]
                                                       dispatch the oldest approved issue naming a spec, with --pr,
@@ -66,6 +69,12 @@ func main() {
 	case "dispatch":
 		var code int
 		code, err = runDispatch(os.Args[2:], os.Stdout)
+		if err == nil {
+			os.Exit(code)
+		}
+	case "checks":
+		var code int
+		code, err = runChecks(os.Args[2:], os.Stdout)
 		if err == nil {
 			os.Exit(code)
 		}
@@ -406,6 +415,24 @@ func runStatusLine(in io.Reader, out io.Writer) error {
 		fmt.Fprintln(os.Stderr, "gumbo statusline:", err)
 	}
 	return nil
+}
+
+// runChecks prints the project's checks and their lock hash, or with --run runs them as a
+// dispatch does (SPEC-gumbo-checks). Exit 0 listed or all passed, 1 a check failed, 2 no checks.
+func runChecks(args []string, w io.Writer) (int, error) {
+	fs := flag.NewFlagSet("checks", flag.ContinueOnError)
+	run := fs.Bool("run", false, "run every check in the repository's top level")
+	if err := fs.Parse(args); err != nil {
+		return 0, err
+	}
+	if fs.NArg() > 0 {
+		return 0, fmt.Errorf("checks: unexpected argument %q", fs.Arg(0))
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		return 0, err
+	}
+	return dispatch.Checks(context.Background(), dir, *run, 0, w)
 }
 
 // runDispatch builds one spec on a fresh branch and reports where the evidence is
