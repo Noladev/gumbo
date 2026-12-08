@@ -235,6 +235,26 @@ func TestIntakeDispatchNotReady(t *testing.T) {
 	}
 }
 
+// SPEC-gumbo-ci-ignore SCN-003: every dispatch intake makes ignores the checks intake was told
+// to. Covers REQ-CIG-004.
+func TestIntakePassesCIIgnoreToEachDispatch(t *testing.T) {
+	dir := repo(t)
+	tr := newTracker(Issue{Number: 1, Body: "Spec: specs/a.md", Labels: []string{"approved"}, CreatedAt: old},
+		Issue{Number: 2, Body: "Spec: specs/a.md", Labels: []string{"approved"}, CreatedAt: newer})
+	tr.approver[1], tr.approver[2] = "maint", "maint"
+	d := &fakeDispatch{result: ready}
+	code, err := Run(context.Background(), Config{Repo: dir, Tracker: tr, Dispatch: d.run, Limit: 2,
+		Template: dispatch.Config{CIIgnore: []string{"CodeRabbit", "lint bot"}}})
+	if err != nil || code != OK || len(d.configs) != 2 {
+		t.Fatalf("code %d, err %v, dispatches %d", code, err, len(d.configs))
+	}
+	for _, c := range d.configs {
+		if strings.Join(c.CIIgnore, "|") != "CodeRabbit|lint bot" || !c.PR {
+			t.Fatalf("dispatch for #%d: CIIgnore %q, PR %v", c.Issue, c.CIIgnore, c.PR)
+		}
+	}
+}
+
 // SPEC-gumbo-intake SCN-004. Covers REQ-INT-004.
 func TestIntakeNeedsTheDefaultBranch(t *testing.T) {
 	dir := repo(t)

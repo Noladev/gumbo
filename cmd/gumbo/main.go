@@ -46,7 +46,7 @@ Usage:
                                                       --ci-ignore names CI checks it doesn't wait for;
                                                       exit 0 ready, 1 not ready, 2 not started
   gumbo intake --author ID --judge ID [--label approved] [--limit 1] [--max-minutes 30]
-               [--min-remaining PCT] [--ci-minutes 30] [--model M]
+               [--min-remaining PCT] [--ci-minutes 30] [--ci-ignore NAME,NAME] [--model M]
                                                       dispatch the oldest approved issue naming a spec, with --pr,
                                                       and report back on it; exit 0 ok, 1 an issue failed,
                                                       2 not started
@@ -482,6 +482,21 @@ func runDispatch(args []string, w io.Writer) (int, error) {
 
 // runIntake dispatches approved issues (SPEC-gumbo-intake).
 func runIntake(args []string, w io.Writer) (int, error) {
+	c, err := intakeConfig(args, w)
+	if err != nil {
+		return 0, err
+	}
+	top, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		return 0, fmt.Errorf("intake: run it inside a git repository: %v", err)
+	}
+	c.Repo = filepath.FromSlash(strings.TrimSpace(string(top)))
+	return intake.Run(context.Background(), c)
+}
+
+// intakeConfig reads intake's flags into its configuration, all but the repository.
+func intakeConfig(args []string, w io.Writer) (intake.Config, error) {
+	var none intake.Config
 	fs := flag.NewFlagSet("intake", flag.ContinueOnError)
 	author := fs.String("author", "", "engine that builds: claude-code or antigravity")
 	judge := fs.String("judge", "", "engine that reviews; must differ from --author")
@@ -490,34 +505,30 @@ func runIntake(args []string, w io.Writer) (int, error) {
 	maxMinutes := fs.Int("max-minutes", 30, "time limit for each author run")
 	minRemaining := fs.Float64("min-remaining", 0, "don't start a dispatch if any allowance window has less than this percentage left")
 	ciMinutes := fs.Int("ci-minutes", 30, "longest wait for CI after each push")
+	ciIgnore := fs.String("ci-ignore", "", "CI checks each dispatch neither waits for nor judges by: exact names, comma-separated")
 	model := fs.String("model", "", "author model (the engine's default otherwise)")
 	if err := fs.Parse(args); err != nil {
-		return 0, err
+		return none, err
 	}
 	if *author == "" || *judge == "" {
-		return 0, fmt.Errorf("intake: --author and --judge are required")
+		return none, fmt.Errorf("intake: --author and --judge are required")
 	}
 	if *limit < 1 || *ciMinutes <= 0 || *minRemaining < 0 || *minRemaining > 100 {
-		return 0, fmt.Errorf("intake: --limit and --ci-minutes must be above 0, and --min-remaining between 0 and 100")
+		return none, fmt.Errorf("intake: --limit and --ci-minutes must be above 0, and --min-remaining between 0 and 100")
 	}
 	a, err := getEngine(*author)
 	if err != nil {
-		return 0, err
+		return none, err
 	}
 	j, err := getEngine(*judge)
 	if err != nil {
-		return 0, err
+		return none, err
 	}
-	top, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
-	if err != nil {
-		return 0, fmt.Errorf("intake: run it inside a git repository: %v", err)
-	}
-	repo := filepath.FromSlash(strings.TrimSpace(string(top)))
-	return intake.Run(context.Background(), intake.Config{
-		Repo: repo, Label: *label, Limit: *limit, Tracker: intake.GitHub{}, Dispatch: dispatch.Run, Log: w,
+	return intake.Config{
+		Label: *label, Limit: *limit, Tracker: intake.GitHub{}, Dispatch: dispatch.Run, Log: w,
 		Template: dispatch.Config{
 			Author: a, Judge: j, MaxMinutes: *maxMinutes, MinRemaining: *minRemaining, Model: *model,
-			Forge: dispatch.GitHub{}, CIMinutes: *ciMinutes, Log: w,
+			Forge: dispatch.GitHub{}, CIMinutes: *ciMinutes, CIIgnore: dispatch.ParseCIIgnore(*ciIgnore), Log: w, // REQ-CIG-004
 		},
-	})
+	}, nil
 }
