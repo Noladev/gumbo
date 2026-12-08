@@ -17,6 +17,7 @@ import (
 	"github.com/Noladev/gumbo/internal/dispatch"
 	"github.com/Noladev/gumbo/internal/engine"
 	"github.com/Noladev/gumbo/internal/hook"
+	"github.com/Noladev/gumbo/internal/intake"
 	"github.com/Noladev/gumbo/internal/lagniappe"
 	"github.com/Noladev/gumbo/internal/ledger"
 	"github.com/Noladev/gumbo/internal/pack"
@@ -38,14 +39,20 @@ Usage:
                                                       exit 0 approve, 1 veto (errors veto too),
                                                       2 not started (budget below --min-remaining)
   gumbo dispatch --spec FILE --author ID --judge ID [--base REF] [--max-minutes 30] [--min-remaining PCT]
-                 [--pr [--ci-minutes 30]]
+                 [--pr [--ci-minutes 30] [--ci-ignore NAME,NAME]]
                                                       build a spec on a fresh branch; checks, review, one retry;
                                                       --pr pushes, opens a draft pull request and sends CI
                                                       failures back to the author at most twice;
+                                                      --ci-ignore names CI checks it doesn't wait for;
                                                       exit 0 ready, 1 not ready, 2 not started
   gumbo checks [--run]                                print the commands in .gumbo/checks and their lock hash;
                                                       --run runs them as a dispatch does, in the repo's top level;
                                                       exit 0 listed or all passed, 1 a check failed, 2 no checks
+  gumbo intake --author ID --judge ID [--label approved] [--limit 1] [--max-minutes 30]
+               [--min-remaining PCT] [--ci-minutes 30] [--ci-ignore NAME,NAME] [--model M]
+                                                      dispatch the oldest approved issue naming a spec, with --pr,
+                                                      and report back on it; exit 0 ok, 1 an issue failed,
+                                                      2 not started
   gumbo statusline                                    Claude Code status line that records its allowance
   gumbo budget                                        remaining allowance per engine, pool and window
   gumbo ledger [--runs DIR] [--since 168h]            what runs cost, per engine and per spec
@@ -68,6 +75,12 @@ func main() {
 	case "checks":
 		var code int
 		code, err = runChecks(os.Args[2:], os.Stdout)
+		if err == nil {
+			os.Exit(code)
+		}
+	case "intake":
+		var code int
+		code, err = runIntake(os.Args[2:], os.Stdout)
 		if err == nil {
 			os.Exit(code)
 		}
@@ -435,6 +448,7 @@ func runDispatch(args []string, w io.Writer) (int, error) {
 	model := fs.String("model", "", "author model (the engine's default otherwise)")
 	pr := fs.Bool("pr", false, "when ready, push the branch, open a draft pull request and wait for CI")
 	ciMinutes := fs.Int("ci-minutes", 30, "longest wait for CI after each push (with --pr)")
+	ciIgnore := fs.String("ci-ignore", "", "CI checks to neither wait for nor judge by: exact names, comma-separated (with --pr)")
 	if err := fs.Parse(args); err != nil {
 		return 0, err
 	}
@@ -469,7 +483,7 @@ func runDispatch(args []string, w io.Writer) (int, error) {
 	r, err := dispatch.Run(context.Background(), dispatch.Config{
 		Repo: repo, SpecPath: filepath.ToSlash(spec), Author: a, Judge: j, Base: *base,
 		MaxMinutes: *maxMinutes, MinRemaining: *minRemaining, Model: *model, Log: w,
-		PR: *pr, Forge: dispatch.GitHub{}, CIMinutes: *ciMinutes,
+		PR: *pr, Forge: dispatch.GitHub{}, CIMinutes: *ciMinutes, CIIgnore: dispatch.ParseCIIgnore(*ciIgnore),
 	})
 	if err != nil {
 		return 0, err
@@ -491,4 +505,57 @@ func runDispatch(args []string, w io.Writer) (int, error) {
 		fmt.Fprintf(w, "pull request: %s%s\n", r.PR, draft)
 	}
 	return r.Code, nil
+}
+
+// runIntake dispatches approved issues (SPEC-gumbo-intake).
+func runIntake(args []string, w io.Writer) (int, error) {
+	c, err := intakeConfig(args, w)
+	if err != nil {
+		return 0, err
+	}
+	top, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		return 0, fmt.Errorf("intake: run it inside a git repository: %v", err)
+	}
+	c.Repo = filepath.FromSlash(strings.TrimSpace(string(top)))
+	return intake.Run(context.Background(), c)
+}
+
+// intakeConfig reads intake's flags into its configuration, all but the repository.
+func intakeConfig(args []string, w io.Writer) (intake.Config, error) {
+	var none intake.Config
+	fs := flag.NewFlagSet("intake", flag.ContinueOnError)
+	author := fs.String("author", "", "engine that builds: claude-code or antigravity")
+	judge := fs.String("judge", "", "engine that reviews; must differ from --author")
+	label := fs.String("label", "approved", "the label that approves an issue")
+	limit := fs.Int("limit", 1, "most issues to take, one at a time")
+	maxMinutes := fs.Int("max-minutes", 30, "time limit for each author run")
+	minRemaining := fs.Float64("min-remaining", 0, "don't start a dispatch if any allowance window has less than this percentage left")
+	ciMinutes := fs.Int("ci-minutes", 30, "longest wait for CI after each push")
+	ciIgnore := fs.String("ci-ignore", "", "CI checks each dispatch neither waits for nor judges by: exact names, comma-separated")
+	model := fs.String("model", "", "author model (the engine's default otherwise)")
+	if err := fs.Parse(args); err != nil {
+		return none, err
+	}
+	if *author == "" || *judge == "" {
+		return none, fmt.Errorf("intake: --author and --judge are required")
+	}
+	if *limit < 1 || *ciMinutes <= 0 || *minRemaining < 0 || *minRemaining > 100 {
+		return none, fmt.Errorf("intake: --limit and --ci-minutes must be above 0, and --min-remaining between 0 and 100")
+	}
+	a, err := getEngine(*author)
+	if err != nil {
+		return none, err
+	}
+	j, err := getEngine(*judge)
+	if err != nil {
+		return none, err
+	}
+	return intake.Config{
+		Label: *label, Limit: *limit, Tracker: intake.GitHub{}, Dispatch: dispatch.Run, Log: w,
+		Template: dispatch.Config{
+			Author: a, Judge: j, MaxMinutes: *maxMinutes, MinRemaining: *minRemaining, Model: *model,
+			Forge: dispatch.GitHub{}, CIMinutes: *ciMinutes, CIIgnore: dispatch.ParseCIIgnore(*ciIgnore), Log: w, // REQ-CIG-004
+		},
+	}, nil
 }

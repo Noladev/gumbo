@@ -1,3 +1,4 @@
 # Run records hold usage numbers; keep them local. The checks list is shared.
 .gumbo/*
 !.gumbo/checks
+!.gumbo/tasks
