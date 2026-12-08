@@ -155,27 +155,36 @@ func push(ctx context.Context, r *Result) (string, error) {
 }
 
 // waitCI waits for the pull request's checks on sha to finish (REQ-DPR-006, REQ-DPR-007).
+// A failure ends the wait at once, but a pass waits out the grace period, since checks
+// such as review bots can register after the others have finished (REQ-DPR-015).
 func waitCI(ctx context.Context, c Config, r *Result, round int, sha string) *CIWait {
 	w := &CIWait{Round: round}
 	start := time.Now()
 	for {
 		cs, err := c.Forge.Checks(ctx, r.Worktree, r.PR, sha)
+		elapsed := time.Since(start)
 		if err != nil {
 			w.Note = "last error reading checks: " + err.Error()
 		} else {
 			w.Checks, w.Note = cs, ""
 			if len(cs) > 0 && !anyBucket(cs, CIPending) {
 				// Strict: only pass and skipping count as passing.
-				w.Outcome = "passed"
+				passed := true
 				for _, ch := range cs {
 					if ch.Bucket != CIPass && ch.Bucket != CISkip {
-						w.Outcome = "failed"
+						passed = false
 					}
 				}
-				return w
+				if !passed {
+					w.Outcome = "failed"
+					return w
+				}
+				if elapsed >= c.CIGrace {
+					w.Outcome = "passed"
+					return w
+				}
 			}
 		}
-		elapsed := time.Since(start)
 		switch {
 		case len(w.Checks) == 0 && err == nil && elapsed >= c.CIGrace:
 			w.Outcome = "no CI"

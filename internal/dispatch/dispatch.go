@@ -118,6 +118,9 @@ func Run(ctx context.Context, c Config) (*Result, error) {
 	if c.CIGrace <= 0 {
 		c.CIGrace = 2 * time.Minute
 	}
+	if limit := time.Duration(c.CIMinutes) * time.Minute; c.CIGrace > limit {
+		c.CIGrace = limit // a CI timeout under two minutes still lets CI pass
+	}
 	if c.CIPoll <= 0 {
 		c.CIPoll = 15 * time.Second
 	}

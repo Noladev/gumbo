@@ -42,6 +42,7 @@ keeps a stuck run from spending the allowance; a person still reviews and merges
 - **REQ-DPR-006**: When a push succeeds, the dispatcher shall wait for the pull request's CI checks to finish, for at most `--ci-minutes` (30 unless given).
 - **REQ-DPR-007**: If no CI check appears within two minutes of a push, then Gumbo shall treat the pull request as having no CI and say so in the evidence.
 - **REQ-DPR-008**: When every CI check passes or is skipped, or there is no CI, Gumbo shall mark the pull request ready for review.
+- **REQ-DPR-015**: While less than two minutes have passed since a push, Gumbo shall not treat CI as passed, so checks that appear late are waited for.
 - **REQ-DPR-009**: If a CI check fails, then Gumbo shall run a CI round: an author run with the failed checks' names and the end of their logs in its prompt, then the commit, locked checks and review of a dispatch attempt, and when the round is ready, a push.
 - **REQ-DPR-010**: The dispatcher shall run at most two CI rounds per dispatch, with no retry inside a round.
 - **REQ-DPR-011**: If CI times out, fails after the last round, or a round isn't ready, then Gumbo shall leave the pull request as a draft.
@@ -83,6 +84,14 @@ Given a fake `gh` that never reports a check
 When the dispatch ends
 Then the evidence says there was no CI and the pull request is ready
 
+### SCN-006: A check that appears late
+
+Covers: REQ-DPR-015
+
+Given a fake `gh` whose one check passes at once, and whose second check appears a moment later and fails
+When the dispatch waits for CI
+Then CI fails rather than passing on the first check alone
+
 ### SCN-005: Refusing to start
 
 Covers: REQ-DPR-001, REQ-DPR-002
@@ -95,3 +104,6 @@ Then no worktree is created and the exit status is 2
 
 Ruled 2026-12-07 by delegate, under the owner's standing instruction to rule factory specs that a
 cross-family lagniappe review approves. Antigravity approved the first draft with notes only.
+
+Amended 2026-12-08: REQ-DPR-015 added after the first live intake run, where a review bot's check
+appeared after the others had passed and Gumbo called CI passed without it.
