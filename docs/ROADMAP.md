@@ -169,7 +169,13 @@ nine CI jobs pass, marked it ready, and labelled and commented on the issue. It 
 review bot (CodeRabbit) registered its check after every other check had passed, so Gumbo called CI
 passed without it; a pass now waits out the two-minute grace period (REQ-DPR-015). Roux's trace
 now skips hidden folders, so dispatch worktrees under `.gumbo/` don't break a checkout's own trace.
-**Open:** crash recovery and running several dispatches; the cheaper-model experiment.
+Second live run (2026-12-08), two issues: #3 became a ready pull request after one CI round; #4
+stayed a draft. Both first pushes failed CI on formatting, which CI checks only on Linux and macOS
+and the locked checks didn't check at all; a gofmt test in `go test` now closes that gap. #4's CI
+round then failed because the judge was denied a command it asked for, the very bug #3 fixes
+(recorded as a veto with no verdict); why the judge wants commands is open as #12.
+**Open:** the judge's denied commands (#12); crash recovery and running several dispatches; the
+cheaper-model experiment.
 
 [roux-tasks]: https://github.com/Noladev/firstroux/blob/main/specs/roux-tasks.md
 
