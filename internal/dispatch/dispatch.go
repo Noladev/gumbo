@@ -32,6 +32,9 @@ const ChecksFile = ".gumbo/checks"
 // MaxAttempts is the first attempt plus one retry (REQ-DSP-013).
 const MaxAttempts = 2
 
+// noVerdict is the status of an attempt whose review ended without a verdict (REQ-NOV-005).
+const noVerdict = "no verdict"
+
 // Exit statuses (REQ-DSP-002 to REQ-DSP-004, REQ-DSP-016).
 const (
 	Ready      = 0
@@ -67,7 +70,7 @@ type Config struct {
 // Attempt is one author run and what followed it.
 type Attempt struct {
 	N        int
-	Status   string // approved, vetoed, failed, invalid
+	Status   string // approved, vetoed, no verdict, failed, invalid
 	CIRound  int    // 0, or the CI round this attempt answered
 	Task     string // the task this attempt built, when building by task
 	Problem  string // why it failed, for the evidence and the retry prompt
@@ -323,7 +326,8 @@ func attempt(ctx context.Context, c Config, r *Result, n int, spec string, check
 	finish := func(status, problem string) *Attempt {
 		a.Status, a.Problem = status, problem
 		rec.EndedAt = time.Now().UTC()
-		recStatus := map[string]string{"approved": "ok", "vetoed": "vetoed", "failed": "failed", "invalid": "invalid"}[status]
+		// A review with no verdict is an error in the run, not a verdict on the work.
+		recStatus := map[string]string{"approved": "ok", "vetoed": "vetoed", noVerdict: "error", "failed": "failed", "invalid": "invalid"}[status]
 		summary := problem
 		if summary == "" {
 			summary = status
@@ -404,6 +408,10 @@ func attempt(ctx context.Context, c Config, r *Result, n int, spec string, check
 	rec.Verdict = out.Record.Verdict
 	if out.Approved {
 		return finish("approved", "")
+	}
+	if out.NoVerdict != "" {
+		// The judge never judged: not a veto (REQ-NOV-005).
+		return finish(noVerdict, fmt.Sprintf("%s gave no verdict: %s", c.Judge.ID(), out.NoVerdict))
 	}
 	a.Reasons = out.Reasons
 	return finish("vetoed", fmt.Sprintf("%s vetoed: %d reasons", c.Judge.ID(), len(out.Reasons)))
@@ -663,8 +671,11 @@ func Evidence(c Config, r *Result) string {
 				fmt.Fprintf(&b, "- %s\n", reason)
 			}
 			b.WriteString("\n")
+		} else if a.JudgeRec != nil && a.Status == noVerdict {
+			// The judge never judged; its record's summary is the cause (REQ-NOV-005).
+			fmt.Fprintf(&b, "Review by %s: **%s**\n- %s\n\n", c.Judge.ID(), noVerdict, a.JudgeRec.Result.Summary)
 		}
-		fmt.Fprintf(&b, "Run records: `%s.json`", a.Record.ID)
+		fmt.Fprintf(&b, "Run records:`%s.json`", a.Record.ID)
 		if a.JudgeRec != nil {
 			fmt.Fprintf(&b, ", `%s.json`", a.JudgeRec.ID)
 		}

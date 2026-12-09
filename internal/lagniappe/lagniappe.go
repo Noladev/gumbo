@@ -3,8 +3,8 @@
 // (and optionally a diff) with a model from a different family than the one that wrote it, and
 // vetoes anything beyond what was asked or anything a test couldn't check.
 //
-// It fails closed: an engine error, a denied action, or an answer that isn't a valid verdict
-// is a veto, never a pass.
+// It fails closed: an engine error, a timeout, a denied action, or an answer that isn't a valid
+// verdict is no verdict. That is never a pass, and it isn't a veto either: the judge never judged.
 package lagniappe
 
 import (
@@ -50,6 +50,11 @@ type Outcome struct {
 	Blocked  string   // why the run wasn't started (the budget guard), or ""
 	Notices  []string // things the operator should know that aren't about the spec
 	Record   *record.Record
+
+	// NoVerdict is what stopped the judge from judging (an engine error, a timeout, a denied
+	// action, an answer that isn't a verdict), or "". Such a run is never an approval, and it is
+	// not a veto: its record carries no verdict.
+	NoVerdict string
 }
 
 const specRubric = `You are the lagniappe check, a strict scope judge for a software spec.
@@ -158,6 +163,13 @@ func Judge(ctx context.Context, eng engine.Engine, info engine.Info, in Input) O
 		Subject:   &record.Subject{Spec: in.SpecPath},
 	}
 	var notices []string
+	// noVerdict ends a run the judge never judged: the cause is the summary, and the record
+	// carries no verdict (REQ-NOV-001, REQ-NOV-002).
+	noVerdict := func(status, cause string) Outcome {
+		rec.EndedAt = time.Now().UTC()
+		rec.Result = record.Result{Status: status, Summary: cause}
+		return Outcome{NoVerdict: cause, Notices: notices, Record: rec}
+	}
 	finish := func(status, summary string, approved bool, reasons []string) Outcome {
 		rec.EndedAt = time.Now().UTC()
 		rec.Result = record.Result{Status: status, Summary: summary}
@@ -170,7 +182,7 @@ func Judge(ctx context.Context, eng engine.Engine, info engine.Info, in Input) O
 	}
 
 	if info.Problem != "" {
-		return finish("error", info.Problem, false, []string{"lagniappe couldn't run: " + info.Problem})
+		return noVerdict("error", "the engine couldn't run: "+info.Problem)
 	}
 
 	// Budget before the run, and the guard (REQ-BUD-003, REQ-BUD-004, REQ-BUD-005).
@@ -205,12 +217,19 @@ func Judge(ctx context.Context, eng engine.Engine, info engine.Info, in Input) O
 			rec.Engine.Model = res.Model
 		}
 	}
+	if res != nil && len(res.Denied) > 0 {
+		// Name every denied action, whatever the engine's error says (REQ-NOV-004).
+		return noVerdict("error", fmt.Sprintf("%v: %s", engine.ErrDenied, strings.Join(res.Denied, ", ")))
+	}
 	if err != nil {
-		return finish("error", err.Error(), false, []string{"lagniappe couldn't get a verdict, so it vetoes: " + err.Error()})
+		return noVerdict("error", err.Error())
+	}
+	if res == nil {
+		return noVerdict("error", "the engine returned no result")
 	}
 	v, err := parseVerdict(res.Structured, res.Text)
 	if err != nil {
-		return finish("invalid", err.Error(), false, []string{"the judge's answer wasn't a valid verdict, so it counts as a veto: " + err.Error()})
+		return noVerdict("invalid", err.Error())
 	}
 	var out Outcome
 	if v.Decision == "approve" {

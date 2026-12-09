@@ -127,6 +127,70 @@ func TestFailsClosed(t *testing.T) {
 	}
 }
 
+// SPEC-gumbo-lagniappe-no-verdict SCN-002, and the other ways a judge never judges.
+// Covers REQ-NOV-001, REQ-NOV-002.
+func TestNoVerdictIsNotAVeto(t *testing.T) {
+	approve := `{"decision":"approve","reasons":[],"notes":[]}`
+	cases := map[string]struct {
+		f      *fake
+		info   engine.Info
+		status string
+		cause  string
+	}{
+		"plain text":   {f: &fake{res: &engine.Result{Text: "Looks good to me!"}}, status: "invalid", cause: "answer isn't a verdict"},
+		"bad decision": {f: &fake{res: structured(`{"decision":"maybe","reasons":[]}`)}, status: "invalid", cause: `decision "maybe"`},
+		"engine error": {f: &fake{err: errors.New("boom")}, status: "error", cause: "boom"},
+		"timeout":      {f: &fake{err: fmt.Errorf("engine gave up: %w", context.DeadlineExceeded)}, status: "error", cause: "deadline exceeded"},
+		"denied":       {f: &fake{res: structured(approve), err: fmt.Errorf("%w: command", engine.ErrDenied)}, status: "error", cause: "command"},
+		"can't run":    {f: &fake{}, info: engine.Info{Problem: "login expired"}, status: "error", cause: "login expired"},
+	}
+	for name, c := range cases {
+		out := judge(t, c.f, c.info)
+		if out.Approved {
+			t.Errorf("%s: approved without a verdict", name)
+		}
+		if out.Record.Verdict != nil {
+			t.Errorf("%s: recorded the verdict %+v, want none", name, out.Record.Verdict)
+		}
+		if out.NoVerdict == "" || !strings.Contains(out.NoVerdict, c.cause) {
+			t.Errorf("%s: cause %q, want it to hold %q", name, out.NoVerdict, c.cause)
+		}
+		if out.Record.Result.Status != c.status || out.Record.Result.Summary != out.NoVerdict {
+			t.Errorf("%s: result %+v, want status %q and the cause as the summary", name, out.Record.Result, c.status)
+		}
+		if len(out.Reasons) != 0 {
+			t.Errorf("%s: blocking reasons %q without a verdict", name, out.Reasons)
+		}
+	}
+
+	// A real veto still records one.
+	out := judge(t, &fake{res: structured(`{"decision":"veto","reasons":["REQ-A: vague"],"notes":[]}`)}, engine.Info{})
+	if out.NoVerdict != "" || out.Record.Verdict == nil || out.Record.Verdict.Decision != "veto" {
+		t.Fatalf("a veto: %+v, verdict %+v", out, out.Record.Verdict)
+	}
+}
+
+// Covers REQ-NOV-004, and REQ-NOV-002: a valid approval beside a denial is still no approval.
+func TestNoVerdictNamesEachDeniedAction(t *testing.T) {
+	res := structured(`{"decision":"approve","reasons":[],"notes":[]}`)
+	res.Denied = []string{"command", "edit_file"}
+	for name, err := range map[string]error{
+		"with the engine's error": fmt.Errorf("%w: command, edit_file", engine.ErrDenied),
+		"with another error":      errors.New("exit status 1"),
+		"with no error":           nil,
+	} {
+		out := judge(t, &fake{res: res, err: err}, engine.Info{})
+		if out.Approved || out.Record.Verdict != nil {
+			t.Errorf("%s: approved %v, verdict %+v", name, out.Approved, out.Record.Verdict)
+		}
+		for _, action := range res.Denied {
+			if !strings.Contains(out.NoVerdict, action) || !strings.Contains(out.Record.Result.Summary, action) {
+				t.Errorf("%s: cause %q, summary %q: want both to name %q", name, out.NoVerdict, out.Record.Result.Summary, action)
+			}
+		}
+	}
+}
+
 func TestTextVerdictAccepted(t *testing.T) {
 	out := judge(t, &fake{res: &engine.Result{Text: ` {"decision":"approve","reasons":[],"notes":["consider X"]} `}}, engine.Info{})
 	if !out.Approved || len(out.Notes) != 1 || out.Record.Result.Summary != "approved; 1 notes" {
