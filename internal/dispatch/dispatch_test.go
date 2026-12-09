@@ -3,6 +3,7 @@ package dispatch
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -210,6 +211,44 @@ func TestDispatchRetriesOnce(t *testing.T) {
 	r = dispatch(t, dir, author, veto, 0)
 	if r.Code != NotReady || len(r.Attempts) != 2 || !strings.Contains(author.reqs[1].Prompt, "REQ-X: missing") {
 		t.Fatalf("veto: code %d, attempts %d", r.Code, len(r.Attempts))
+	}
+}
+
+// SPEC-gumbo-lagniappe-no-verdict SCN-003. Covers REQ-NOV-005.
+func TestDispatchReviewWithNoVerdict(t *testing.T) {
+	dir := repo(t, passCheck+"\n")
+	author := &fake{id: "author", do: writes("pass.txt")}
+	judge := &fake{id: "judge", verdict: approve, do: func(n int, _ engine.Request) error {
+		if n == 1 {
+			return errors.New("the judge fell over")
+		}
+		return nil
+	}}
+	r := dispatch(t, dir, author, judge, 0)
+	if r.Code != Ready || len(r.Attempts) != 2 || len(judge.reqs) != 2 || r.Attempts[1].Status != "approved" {
+		t.Fatalf("code %d, attempts %d, judge runs %d", r.Code, len(r.Attempts), len(judge.reqs))
+	}
+	first := r.Attempts[0]
+	if first.Status != "no verdict" || !strings.Contains(first.Problem, "the judge fell over") || len(first.Reasons) != 0 {
+		t.Fatalf("first attempt: status %q, problem %q, reasons %v", first.Status, first.Problem, first.Reasons)
+	}
+	if first.Record.Verdict != nil || first.Record.Result.Status == "vetoed" || first.Record.Result.Status == "ok" ||
+		first.JudgeRec == nil || first.JudgeRec.Verdict != nil {
+		t.Fatalf("first attempt's records carry a verdict: %+v, %+v", first.Record, first.JudgeRec)
+	}
+	if !strings.Contains(author.reqs[1].Prompt, "the judge fell over") {
+		t.Fatalf("the retry prompt lacks the cause:\n%s", author.reqs[1].Prompt)
+	}
+
+	ev, _ := os.ReadFile(r.Evidence)
+	firstPart, _, _ := strings.Cut(string(ev), "## Attempt 2")
+	for _, want := range []string{"## Attempt 1: no verdict", "Review by judge: **no verdict**", "the judge fell over"} {
+		if !strings.Contains(firstPart, want) {
+			t.Fatalf("evidence lacks %q for the first review:\n%s", want, ev)
+		}
+	}
+	if strings.Contains(strings.ToLower(firstPart), "veto") {
+		t.Fatalf("evidence shows the first review as a veto:\n%s", ev)
 	}
 }
 
