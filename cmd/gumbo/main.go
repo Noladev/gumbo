@@ -36,8 +36,10 @@ Usage:
   gumbo engines                                       which engines are installed and logged in
   gumbo lagniappe --engine ID --spec FILE [--diff FILE | --base REF] [--model M] [--min-remaining PCT]
                                                       scope-judge a spec, or a change against it;
-                                                      exit 0 approve, 1 veto (errors veto too),
-                                                      2 not started (budget below --min-remaining)
+                                                      exit 0 approve, 1 veto,
+                                                      2 not started (budget below --min-remaining),
+                                                      3 no verdict (the judge errored, timed out, was
+                                                      denied an action or didn't answer with a verdict)
   gumbo dispatch --spec FILE --author ID --judge ID [--base REF] [--max-minutes 30] [--min-remaining PCT]
                  [--pr [--ci-minutes 30] [--ci-ignore NAME,NAME]]
                                                       build a spec on a fresh branch; checks, review, one retry;
@@ -260,7 +262,8 @@ func runEngines() error {
 	return nil
 }
 
-// runLagniappe returns the exit code: 0 approve, 1 veto, 2 not started by the budget guard.
+// runLagniappe returns the exit code: 0 approve, 1 veto, 2 not started by the budget guard,
+// 3 no verdict (REQ-NOV-003).
 func runLagniappe(args []string, w io.Writer) (int, error) {
 	fs := flag.NewFlagSet("lagniappe", flag.ContinueOnError)
 	engID := fs.String("engine", "", "engine to judge with: claude-code or antigravity (use a different family from the author)")
@@ -269,7 +272,7 @@ func runLagniappe(args []string, w io.Writer) (int, error) {
 	base := fs.String("base", "", "judge `git diff BASE...HEAD` against the spec")
 	model := fs.String("model", "", "model to ask for (the engine's default otherwise)")
 	runs := fs.String("runs", filepath.Join(".gumbo", "runs"), "directory for run records")
-	timeout := fs.Duration("timeout", 10*time.Minute, "give up after this long (and veto)")
+	timeout := fs.Duration("timeout", 10*time.Minute, "give up after this long (no verdict)")
 	minRemaining := fs.Float64("min-remaining", 0, "don't start if any allowance window has less than this percentage left")
 	if err := fs.Parse(args); err != nil {
 		return 0, err
@@ -319,6 +322,8 @@ func runLagniappe(args []string, w io.Writer) (int, error) {
 	switch {
 	case out.Blocked != "":
 		code, verdict = 2, "NOT STARTED: "+out.Blocked
+	case out.NoVerdict != "":
+		code, verdict = 3, "NO VERDICT: "+out.NoVerdict
 	case out.Approved:
 		code, verdict = 0, "APPROVE"
 	}

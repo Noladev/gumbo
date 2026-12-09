@@ -65,7 +65,8 @@ Cross-family review, applied first to specs, then to code.
 - **Spec review**: request + draft spec → verdict (missing cases, scope creep, untestable
   requirements). Authored in one family, judged in the other.
 - **Diff review**: spec + diff → approve or veto (*no lagniappe*).
-- Schema-validated verdicts; an invalid or missing verdict is a veto. Every review writes a run record.
+- Schema-validated verdicts; an invalid or missing verdict is no verdict: never an approval, and
+  not a veto. Every review writes a run record.
 
 **Done when:** every spec PR in firstroux and gumbo carries a lagniappe verdict.
 

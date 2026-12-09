@@ -61,7 +61,7 @@ engine's error for the first review, not a veto
 
 ## Tasks
 
-- [ ] **TASK-1**: Report no verdict from lagniappe, in its outcome, run record and command. Covers: REQ-NOV-001, REQ-NOV-002, REQ-NOV-003, REQ-NOV-004
+- [x] **TASK-1**: Report no verdict from lagniappe, in its outcome, run record and command. Covers: REQ-NOV-001, REQ-NOV-002, REQ-NOV-003, REQ-NOV-004
 - [ ] **TASK-2**: Show no verdict in a dispatch's attempt status and evidence. Covers: REQ-NOV-005
 
 ## Ruling

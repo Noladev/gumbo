@@ -12,18 +12,24 @@ import (
 	"time"
 
 	"github.com/Noladev/gumbo/internal/engine"
+	"github.com/Noladev/gumbo/internal/record"
 )
 
 type stub struct {
 	id  string
 	ws  []engine.Window
 	ran bool
+	res *engine.Result // when set, Run answers with it and err
+	err error
 }
 
 func (s *stub) ID() string                           { return s.id }
 func (s *stub) Describe(context.Context) engine.Info { return engine.Info{ID: s.id} }
 func (s *stub) Run(context.Context, engine.Request) (*engine.Result, error) {
 	s.ran = true
+	if s.res != nil {
+		return s.res, s.err
+	}
 	return nil, fmt.Errorf("stub doesn't run")
 }
 func (s *stub) Budget(context.Context) ([]engine.Window, error) { return s.ws, nil }
@@ -69,6 +75,60 @@ func TestLagniappeGuardExitsTwo(t *testing.T) {
 	}
 	if _, err := runLagniappe([]string{"--engine", "x", "--spec", spec, "--min-remaining", "150"}, &out); err == nil {
 		t.Fatal("--min-remaining 150 was accepted")
+	}
+}
+
+// SPEC-gumbo-lagniappe-no-verdict SCN-001. Covers REQ-NOV-001, REQ-NOV-002, REQ-NOV-003, REQ-NOV-004.
+func TestLagniappeNoVerdictExitsThree(t *testing.T) {
+	dir := t.TempDir()
+	spec, diff, runs := filepath.Join(dir, "spec.md"), filepath.Join(dir, "change.diff"), filepath.Join(dir, "runs")
+	for file, text := range map[string]string{spec: "a spec", diff: "+a line"} {
+		if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The engine finished, and even answered with an approval, but was denied an action.
+	s := &stub{id: "antigravity", res: &engine.Result{
+		Structured: json.RawMessage(`{"decision":"approve","reasons":[],"notes":[]}`), Denied: []string{"command"},
+	}, err: fmt.Errorf("%w: command", engine.ErrDenied)}
+	getEngine = func(string) (engine.Engine, error) { return s, nil }
+	t.Cleanup(func() { getEngine = engine.Get })
+
+	var out bytes.Buffer
+	code, err := runLagniappe([]string{"--engine", "antigravity", "--spec", spec, "--diff", diff, "--runs", runs}, &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code != 3 || !s.ran {
+		t.Fatalf("code %d, ran %v, output:\n%s", code, s.ran, out.String())
+	}
+	var line string
+	for _, l := range strings.Split(out.String(), "\n") {
+		if strings.Contains(l, "NO VERDICT") {
+			line = l
+		}
+	}
+	if !strings.Contains(line, "(antigravity, diff-review): NO VERDICT: ") || !strings.Contains(line, "command") {
+		t.Fatalf("no NO VERDICT line naming the denied action:\n%s", out.String())
+	}
+	if strings.Contains(out.String(), "VETO") || strings.Contains(out.String(), "APPROVE") {
+		t.Fatalf("output reads as a veto or an approval:\n%s", out.String())
+	}
+
+	files, err := filepath.Glob(filepath.Join(runs, "*.json"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("run records: %v, err %v", files, err)
+	}
+	data, err := os.ReadFile(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := record.Parse(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Verdict != nil || rec.Result.Status == "ok" || rec.Result.Status == "vetoed" || !strings.Contains(rec.Result.Summary, "command") {
+		t.Fatalf("run record: verdict %+v, result %+v", rec.Verdict, rec.Result)
 	}
 }
 
