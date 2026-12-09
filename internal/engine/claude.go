@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -19,7 +20,9 @@ var claudeEditTools = []string{"Read", "Grep", "Glob", "Write", "Edit"}
 
 func (c *Claude) args(req Request) []string {
 	// The prompt goes on stdin (see Run), so its size and newlines never meet a command line.
-	args := []string{"-p", "--output-format", "json"}
+	// stream-json (which -p only allows with --verbose) carries the allowance windows Claude
+	// Code reports during the run, which plain json drops (SPEC-gumbo-ledger-dispatch).
+	args := []string{"-p", "--output-format", "stream-json", "--verbose"}
 	tools := claudeReadTools
 	if req.Mode == Edit {
 		tools = claudeEditTools
@@ -40,7 +43,8 @@ func (c *Claude) args(req Request) []string {
 	return args
 }
 
-// claudeOutput is the subset of `claude -p --output-format json` Gumbo reads (2.1.337).
+// claudeOutput is the subset of Claude Code's result Gumbo reads (2.1.337): the whole output
+// of `claude -p --output-format json`, and the last event of `--output-format stream-json`.
 type claudeOutput struct {
 	Type              string          `json:"type"`
 	Subtype           string          `json:"subtype"`
@@ -89,17 +93,106 @@ func parseClaude(out []byte) (*Result, error) {
 	return r, nil
 }
 
+// claudeStream reads `claude -p --output-format stream-json --verbose` line by line as Claude
+// Code writes it: one JSON event per line, ending with a "result" event shaped like the json
+// output. It keeps that result, and the last report of each allowance window with the time it
+// was seen.
+type claudeStream struct {
+	now     func() time.Time
+	partial []byte
+	first   []byte // the first line, for error messages
+	result  []byte
+	windows map[string]savedWindow
+}
+
+func (s *claudeStream) Write(p []byte) (int, error) {
+	s.partial = append(s.partial, p...)
+	for {
+		i := bytes.IndexByte(s.partial, '\n')
+		if i < 0 {
+			return len(p), nil
+		}
+		s.line(s.partial[:i])
+		s.partial = s.partial[i+1:]
+	}
+}
+
+// close reads a last line that has no newline after it.
+func (s *claudeStream) close() {
+	if len(s.partial) > 0 {
+		s.line(s.partial)
+		s.partial = nil
+	}
+}
+
+func (s *claudeStream) line(b []byte) {
+	b = bytes.TrimSpace(b)
+	if len(b) == 0 {
+		return
+	}
+	if s.first == nil {
+		s.first = append([]byte{}, b...)
+	}
+	var ev struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(b, &ev) != nil {
+		return
+	}
+	switch ev.Type {
+	case "result":
+		s.result = append([]byte{}, b...)
+	case "rate_limit_event":
+		if w, ok := parseRateLimitEvent(b, s.now()); ok {
+			if s.windows == nil {
+				s.windows = map[string]savedWindow{}
+			}
+			s.windows[w.Window] = w // a later report of a window replaces an earlier one
+		}
+	}
+}
+
+// parseClaudeStream reads a whole stream-json output; Run reads it as it comes instead.
+func parseClaudeStream(out []byte, now time.Time) (*Result, map[string]savedWindow, error) {
+	s := &claudeStream{now: func() time.Time { return now }}
+	s.Write(out)
+	s.close()
+	r, err := s.parse()
+	return r, s.windows, err
+}
+
+func (s *claudeStream) parse() (*Result, error) {
+	if s.result == nil {
+		return nil, fmt.Errorf("claude output has no result event: %s", firstLine(s.first))
+	}
+	return parseClaude(s.result)
+}
+
 func (c *Claude) Run(ctx context.Context, req Request) (*Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout(req.Timeout))
 	defer cancel()
 	start := time.Now()
 	cmd := command(ctx, req.Dir, c.Bin, c.args(req)...)
 	cmd.Stdin = strings.NewReader(req.Prompt)
-	out, err := runJSON(cmd)
-	if err != nil && len(out) == 0 {
-		return nil, err
+	stream := &claudeStream{now: time.Now}
+	cmd.Stdout = stream
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	stream.close()
+	if len(stream.windows) > 0 {
+		// A run that fails still spent allowance. A save failure doesn't cost the run its
+		// result: the snapshot is only ever a best reading.
+		_ = saveWindows(stream.windows, time.Now())
 	}
-	r, perr := parseClaude(out)
+	if err != nil && stream.first == nil {
+		msg := strings.TrimSpace(stderr.String())
+		if len(msg) > 2000 {
+			msg = msg[:2000] + "…"
+		}
+		return nil, fmt.Errorf("%s: %w: %s", cmd.Path, err, msg)
+	}
+	r, perr := stream.parse()
 	if perr != nil {
 		return nil, perr
 	}
@@ -141,8 +234,8 @@ func parseClaudeAuth(out []byte, now time.Time) Info {
 	return info
 }
 
-// Budget is what Claude Code's status line last saw (see StatusLine), or unknown when
-// `gumbo statusline` has never run as its status line.
+// Budget is what Claude Code last reported, to its status line (see StatusLine) or during a
+// headless run (see Run), or unknown when neither has saved a snapshot.
 func (c *Claude) Budget(context.Context) ([]Window, error) { return claudeBudget(time.Now()) }
 
 func (c *Claude) Describe(ctx context.Context) Info {

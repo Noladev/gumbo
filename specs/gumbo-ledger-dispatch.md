@@ -74,7 +74,7 @@ Then the snapshot's weekly window is 31% used and its five-hour window is unchan
 ## Tasks
 
 - [x] **TASK-1**: Read run records in the runs directory's direct subfolders. Covers: REQ-LDP-001
-- [ ] **TASK-2**: Run Claude Code with streamed output, read its result from the stream, and save the allowance windows it reports. Covers: REQ-LDP-002, REQ-LDP-003, REQ-LDP-004, REQ-LDP-005, REQ-LDP-006
+- [x] **TASK-2**: Run Claude Code with streamed output, read its result from the stream, and save the allowance windows it reports. Covers: REQ-LDP-002, REQ-LDP-003, REQ-LDP-004, REQ-LDP-005, REQ-LDP-006
 
 ## Ruling
 

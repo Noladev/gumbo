@@ -77,8 +77,9 @@ gumbo engines        # which engines are installed and logged in
 gumbo budget         # how much of each subscription window is left
 ```
 
-Claude Code only reports its allowance to its status line, so for `gumbo budget` to see it, set
-the status line in your Claude Code settings to `{"type": "command", "command": "gumbo statusline"}`.
+Gumbo saves the allowance Claude Code reports during the headless runs it starts. To see it from
+your interactive sessions too, set the status line in your Claude Code settings to
+`{"type": "command", "command": "gumbo statusline"}`.
 
 Then, in a repo of yours:
 

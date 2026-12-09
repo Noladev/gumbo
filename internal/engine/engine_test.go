@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -246,4 +247,144 @@ func TestResolvePrefersExeOverShim(t *testing.T) {
 	if p, _ := resolve(`C:\x\claude.cmd`, "windows", path, look, has); p != `C:\x\claude.cmd` {
 		t.Fatalf("explicit path: got %s", p)
 	}
+}
+
+// TestMain lets the test binary stand in for Claude Code: with GUMBO_FAKE_CLAUDE set, it reads
+// its stdin and prints that file, as `claude -p --output-format stream-json` prints its events.
+func TestMain(m *testing.M) {
+	if f := os.Getenv("GUMBO_FAKE_CLAUDE"); f != "" {
+		io.ReadAll(os.Stdin)
+		b, err := os.ReadFile(f)
+		if err != nil {
+			os.Exit(3)
+		}
+		os.Stdout.Write(b)
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+// runFakeClaude runs Claude.Run against a fake Claude Code that streams the given lines.
+func runFakeClaude(t *testing.T, lines ...string) *Result {
+	t.Helper()
+	stream := filepath.Join(t.TempDir(), "stream.jsonl")
+	if err := os.WriteFile(stream, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GUMBO_FAKE_CLAUDE", stream)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := (&Claude{Bin: exe}).Run(context.Background(), Request{Prompt: "p", Timeout: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// A streamed result: claudeOK on one line, as stream-json prints it.
+var claudeStreamResult = strings.ReplaceAll(claudeOK, "\n", "")
+
+const claudeStreamInit = `{"type":"system","subtype":"init","model":"claude-opus-5-5"}`
+const claudeStreamReply = `{"type":"assistant","message":{"content":[{"type":"text","text":"ok"}]}}`
+
+func rateLimitEvent(window string, used float64, resets time.Time) string {
+	return fmt.Sprintf(`{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","rateLimitType":%q,"utilization":%g,"resetsAt":%d}}`, window, used, resets.Unix())
+}
+
+func checkResult(t *testing.T, r *Result) {
+	t.Helper()
+	if r.Text == "" || string(r.Structured) != `{"decision":"approve","reasons":["ok"]}` || r.Turns != 2 ||
+		r.InputTokens != 312 || r.OutputTokens != 100 || r.Model != "claude-opus-5-5" {
+		t.Fatalf("result not read from the stream: %+v", r)
+	}
+}
+
+// SPEC-gumbo-ledger-dispatch SCN-002. Covers REQ-LDP-002, REQ-LDP-004.
+func TestHeadlessRunUpdatesAllowance(t *testing.T) {
+	t.Setenv("GUMBO_HOME", t.TempDir())
+	resets := time.Now().Add(72 * time.Hour).Truncate(time.Second)
+	before := time.Now().Add(-time.Second)
+	r := runFakeClaude(t, claudeStreamInit, claudeStreamReply, rateLimitEvent("seven_day", 0.3, resets), claudeStreamResult)
+	checkResult(t, r)
+
+	ws, err := (&Claude{}).Budget(context.Background())
+	if err != nil || len(ws) != 1 || ws[0].Window != "weekly" || ws[0].Pool != "Claude" ||
+		ws[0].RemainingPct < 69.999 || ws[0].RemainingPct > 70.001 || !ws[0].ResetsAt.Equal(resets) ||
+		ws[0].AsOf.Before(before) || ws[0].AsOf.After(time.Now()) {
+		t.Fatalf("budget %+v, %v", ws, err)
+	}
+}
+
+// SPEC-gumbo-ledger-dispatch SCN-003. Covers REQ-LDP-003, REQ-LDP-004.
+func TestHeadlessRunWithoutAllowanceKeepsSnapshot(t *testing.T) {
+	t.Setenv("GUMBO_HOME", t.TempDir())
+	now := time.Now().UTC().Truncate(time.Second)
+	in := fmt.Sprintf(`{"rate_limits":{"five_hour":{"used_percentage":10,"resets_at":%d}}}`, now.Add(time.Hour).Unix())
+	if _, err := StatusLine([]byte(in), now); err != nil {
+		t.Fatal(err)
+	}
+	path, _ := snapshotPath()
+	saved, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unrecognised := []string{
+		`{"type":"rate_limit_event","rate_limit_info":{"status":"allowed"}}`,
+		`{"type":"rate_limit_event","rate_limit_info":{"rateLimitType":"five_hour","utilization":"lots","resetsAt":1}}`,
+		`{"type":"rate_limit_event","rate_limit_info":{"rateLimitType":"five_hour","utilization":45,"resetsAt":1}}`,
+		`{"type":"rate_limit_event","rate_limit_info":{"rateLimitType":"overage","utilization":0.5,"resetsAt":1}}`,
+		`{"type":"rate_limit_event","rate_limit_info":[]}`,
+	}
+	for _, lines := range [][]string{
+		{claudeStreamInit, claudeStreamReply, claudeStreamResult},
+		append(append([]string{claudeStreamInit}, unrecognised...), claudeStreamResult),
+	} {
+		checkResult(t, runFakeClaude(t, lines...))
+		if now, err := os.ReadFile(path); err != nil || string(now) != string(saved) {
+			t.Fatalf("the snapshot changed: %s, %v", now, err)
+		}
+	}
+}
+
+// SPEC-gumbo-ledger-dispatch SCN-004. Covers REQ-LDP-005, REQ-LDP-006.
+func TestHeadlessRunKeepsLastReportAndOtherWindows(t *testing.T) {
+	t.Setenv("GUMBO_HOME", t.TempDir())
+	now := time.Now().UTC().Truncate(time.Second)
+	fiveReset, weekReset := now.Add(time.Hour), now.Add(48*time.Hour)
+	in := fmt.Sprintf(`{"rate_limits":{"five_hour":{"used_percentage":12,"resets_at":%d},"seven_day":{"used_percentage":20,"resets_at":%d}}}`, fiveReset.Unix(), weekReset.Unix())
+	if _, err := StatusLine([]byte(in), now); err != nil {
+		t.Fatal(err)
+	}
+	checkResult(t, runFakeClaude(t, claudeStreamInit, rateLimitEvent("seven_day", 0.3, weekReset), claudeStreamReply,
+		rateLimitEvent("seven_day", 0.31, weekReset), claudeStreamResult))
+
+	snap, err := readSnapshot()
+	if err != nil || snap == nil || len(snap.Windows) != 2 {
+		t.Fatalf("snapshot %+v, %v", snap, err)
+	}
+	five, week := snap.Windows[0], snap.Windows[1]
+	if five.Window != "5h" || five.UsedPct != 12 || !five.ResetsAt.Equal(fiveReset) || !five.SeenAt.Equal(now) {
+		t.Errorf("five-hour window changed: %+v", five)
+	}
+	if week.Window != "weekly" || week.UsedPct < 30.999 || week.UsedPct > 31.001 || !week.ResetsAt.Equal(weekReset) || week.SeenAt.Before(now) {
+		t.Errorf("weekly window isn't the last report: %+v", week)
+	}
+	ws, _ := claudeBudget(now)
+	if len(ws) != 2 || ws[0].Window != "5h" || !ws[0].AsOf.Equal(now) {
+		t.Errorf("budget %+v", ws)
+	}
+}
+
+// Covers REQ-LDP-004: a stream without a result event is a failed run, not an empty success.
+func TestParseClaudeStreamNeedsResult(t *testing.T) {
+	if _, _, err := parseClaudeStream([]byte(claudeStreamInit+"\n"+claudeStreamReply), time.Now()); err == nil {
+		t.Fatal("a stream with no result parsed as success")
+	}
+	r, ws, err := parseClaudeStream([]byte(claudeStreamResult), time.Now())
+	if err != nil || len(ws) != 0 {
+		t.Fatalf("%v, %v", ws, err)
+	}
+	checkResult(t, r)
 }
