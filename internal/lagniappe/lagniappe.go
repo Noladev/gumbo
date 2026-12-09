@@ -46,14 +46,15 @@ type Input struct {
 type Outcome struct {
 	Approved bool
 	Reasons  []string // blocking problems
-	// NoVerdict is what stopped the judge from judging (an engine error, a timeout, a denied
-	// action, an answer that isn't a verdict), or "". Such a run is never an approval, and it is
-	// not a veto: its record carries no verdict.
-	NoVerdict string
 	Notes    []string // non-blocking suggestions
 	Blocked  string   // why the run wasn't started (the budget guard), or ""
 	Notices  []string // things the operator should know that aren't about the spec
 	Record   *record.Record
+
+	// NoVerdict is what stopped the judge from judging (an engine error, a timeout, a denied
+	// action, an answer that isn't a verdict), or "". Such a run is never an approval, and it is
+	// not a veto: its record carries no verdict.
+	NoVerdict string
 }
 
 const specRubric = `You are the lagniappe check, a strict scope judge for a software spec.
