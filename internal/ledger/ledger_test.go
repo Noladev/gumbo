@@ -91,3 +91,36 @@ func TestLedger(t *testing.T) {
 		t.Fatalf("without --since, want 4 runs: %+v, %v", all.ByEngine["antigravity"], err)
 	}
 }
+
+// SPEC-gumbo-ledger-dispatch SCN-001: a dispatch folder's run records are counted with the top
+// level's. Covers REQ-LDP-001.
+func TestLedgerReadsDispatchFolders(t *testing.T) {
+	dir := t.TempDir()
+	write := func(sub string, r *record.Record) {
+		folder := filepath.Join(dir, sub)
+		if err := os.MkdirAll(folder, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		data, _ := json.Marshal(r)
+		if err := os.WriteFile(filepath.Join(folder, r.ID+".json"), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("", run("bbbbbbbb01", "antigravity", "specs/a.md", now.Add(-time.Hour), "ok", 80, 75, reset1, reset1))
+	write("0mxdispatch01", run("bbbbbbbb02", "claude-code", "specs/a.md", now.Add(-50*time.Minute), "ok", 80, 75, reset1, reset1))
+	write("0mxdispatch01", run("bbbbbbbb03", "antigravity", "specs/a.md", now.Add(-40*time.Minute), "ok", 75, 70, reset1, reset1))
+	// Deeper than a direct subfolder: not read.
+	write(filepath.Join("0mxdispatch01", "deeper"), run("bbbbbbbb04", "antigravity", "specs/a.md", now.Add(-30*time.Minute), "ok", 70, 65, reset1, reset1))
+
+	l, err := Load(dir, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	total := 0
+	for _, tt := range l.ByEngine {
+		total += tt.Runs
+	}
+	if total != 3 || l.BySpec["specs/a.md"].Runs != 3 || len(l.Skipped) != 0 {
+		t.Fatalf("want 3 runs counted, got %d (by engine %+v, skipped %q)", total, l.ByEngine, l.Skipped)
+	}
+}
