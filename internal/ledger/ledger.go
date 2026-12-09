@@ -34,14 +34,23 @@ type Ledger struct {
 	Skipped  []string // files that aren't valid run records (REQ-LED-006)
 }
 
-// Load reads every .json file in dir and totals the runs that started at or after since
-// (zero means all runs). Invalid files are skipped and named, not fatal (REQ-LED-001,
-// REQ-LED-005, REQ-LED-006).
+// Load reads every .json file in dir and in dir's direct subfolders, where a dispatch keeps its
+// run records, and totals the runs that started at or after since (zero means all runs).
+// Invalid files are skipped and named, not fatal (REQ-LED-001, REQ-LED-005, REQ-LED-006,
+// REQ-LDP-001).
 func Load(dir string, since time.Time) (*Ledger, error) {
 	l := &Ledger{ByEngine: map[string]*Totals{}, BySpec: map[string]*Totals{}}
-	files, err := filepath.Glob(filepath.Join(dir, "*.json"))
-	if err != nil {
-		return nil, err
+	var files []string
+	for _, pattern := range []string{"*.json", filepath.Join("*", "*.json")} {
+		found, err := filepath.Glob(filepath.Join(dir, pattern))
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range found {
+			if info, err := os.Stat(f); err == nil && info.Mode().IsRegular() {
+				files = append(files, f)
+			}
+		}
 	}
 	sort.Strings(files)
 	for _, f := range files {
