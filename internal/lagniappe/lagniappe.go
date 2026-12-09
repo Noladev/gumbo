@@ -40,6 +40,8 @@ type Input struct {
 	// MinRemaining, when above 0, refuses to start if any allowance window the engine reports
 	// has less than this percentage left (REQ-BUD-004).
 	MinRemaining float64
+	// Exclude holds globs: files of the diff whose path matches one aren't judged (REQ-EXC-001).
+	Exclude []string
 }
 
 // Outcome is the judgement plus the run record that documents it.
@@ -47,7 +49,7 @@ type Outcome struct {
 	Approved bool
 	Reasons  []string // blocking problems
 	Notes    []string // non-blocking suggestions
-	Blocked  string   // why the run wasn't started (the budget guard), or ""
+	Blocked  string   // why the run wasn't started (the budget guard, nothing left to judge), or ""
 	Notices  []string // things the operator should know that aren't about the spec
 	Record   *record.Record
 
@@ -179,6 +181,20 @@ func Judge(ctx context.Context, eng engine.Engine, info engine.Info, in Input) O
 		}
 		rec.Verdict = &record.Verdict{Decision: d, Reasons: reasons}
 		return Outcome{Approved: approved, Reasons: reasons, Notices: notices, Record: rec}
+	}
+
+	// Leave the excluded files out, and say which in the record (REQ-EXC-001, REQ-EXC-005).
+	if in.Diff != "" && len(in.Exclude) > 0 {
+		kept, excluded, left := Exclude(in.Diff, in.Exclude)
+		in.Diff = kept
+		rec.Subject.Excluded = excluded
+		if left == 0 && len(excluded) > 0 {
+			// Nothing to judge, so the judge isn't started (REQ-EXC-006).
+			why := "nothing left to judge: --exclude left out every file in the diff"
+			rec.EndedAt = time.Now().UTC()
+			rec.Result = record.Result{Status: "skipped", Summary: "not started: " + why}
+			return Outcome{Blocked: why, Record: rec}
+		}
 	}
 
 	if info.Problem != "" {

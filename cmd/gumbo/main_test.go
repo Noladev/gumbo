@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -21,12 +22,13 @@ type stub struct {
 	ran bool
 	res *engine.Result // when set, Run answers with it and err
 	err error
+	got engine.Request
 }
 
 func (s *stub) ID() string                           { return s.id }
 func (s *stub) Describe(context.Context) engine.Info { return engine.Info{ID: s.id} }
-func (s *stub) Run(context.Context, engine.Request) (*engine.Result, error) {
-	s.ran = true
+func (s *stub) Run(_ context.Context, req engine.Request) (*engine.Result, error) {
+	s.ran, s.got = true, req
 	if s.res != nil {
 		return s.res, s.err
 	}
@@ -129,6 +131,154 @@ func TestLagniappeNoVerdictExitsThree(t *testing.T) {
 	}
 	if rec.Verdict != nil || rec.Result.Status == "ok" || rec.Result.Status == "vetoed" || !strings.Contains(rec.Result.Summary, "command") {
 		t.Fatalf("run record: verdict %+v, result %+v", rec.Verdict, rec.Result)
+	}
+}
+
+func fileDiff(path string) string {
+	return "diff --git a/" + path + " b/" + path + "\nindex 1111111..2222222 100644\n--- a/" + path + "\n+++ b/" + path +
+		"\n@@ -1 +1 @@\n-old " + path + "\n+new " + path + "\n"
+}
+
+// lagniappeRecord reads the one run record in dir.
+func lagniappeRecord(t *testing.T, dir string) *record.Record {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(dir, "*.json"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("run records: %v, err %v", files, err)
+	}
+	data, err := os.ReadFile(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := record.Parse(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rec
+}
+
+func approvingStub(t *testing.T) *stub {
+	t.Helper()
+	s := &stub{id: "antigravity", res: &engine.Result{Structured: json.RawMessage(`{"decision":"approve","reasons":[],"notes":[]}`)}}
+	getEngine = func(string) (engine.Engine, error) { return s, nil }
+	t.Cleanup(func() { getEngine = engine.Get })
+	return s
+}
+
+// SPEC-gumbo-lagniappe-exclude SCN-001, with the diff from --diff.
+// Covers REQ-EXC-001, REQ-EXC-002, REQ-EXC-003, REQ-EXC-005.
+func TestLagniappeExcludeFromDiffFile(t *testing.T) {
+	dir := t.TempDir()
+	spec, diff, runs := filepath.Join(dir, "spec.md"), filepath.Join(dir, "change.diff"), filepath.Join(dir, "runs")
+	text := fileDiff("app/main.go") + fileDiff("testdata/big.json") + fileDiff("ui/__snapshots__/a.snap")
+	for file, text := range map[string]string{spec: "a spec", diff: text} {
+		if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := approvingStub(t)
+
+	var out bytes.Buffer
+	code, err := runLagniappe([]string{"--engine", "antigravity", "--spec", spec, "--diff", diff, "--runs", runs,
+		"--exclude", "testdata/", "--exclude", "*.snap"}, &out)
+	if err != nil || code != 0 || !s.ran {
+		t.Fatalf("code %d, err %v, ran %v, output:\n%s", code, err, s.ran, out.String())
+	}
+	if p := s.got.Prompt; !strings.Contains(p, "new app/main.go") || strings.Contains(p, "big.json") || strings.Contains(p, "a.snap") {
+		t.Fatalf("the judge's diff isn't just app/main.go:\n%s", p)
+	}
+	rec := lagniappeRecord(t, runs)
+	if got := rec.Subject.Excluded; len(got) != 2 || got[0] != "testdata/big.json" || got[1] != "ui/__snapshots__/a.snap" {
+		t.Fatalf("record lists %q", got)
+	}
+
+	// --exclude filters a diff, so it needs one; and a glob must be well formed.
+	if _, err := runLagniappe([]string{"--engine", "antigravity", "--spec", spec, "--exclude", "testdata/"}, &out); err == nil {
+		t.Fatal("--exclude without --diff or --base was accepted")
+	}
+	if _, err := runLagniappe([]string{"--engine", "antigravity", "--spec", spec, "--diff", diff, "--exclude", "[a"}, &out); err == nil {
+		t.Fatal("a malformed glob was accepted")
+	}
+}
+
+// SPEC-gumbo-lagniappe-exclude SCN-002, with the diff from --base.
+// Covers REQ-EXC-001, REQ-EXC-004, REQ-EXC-005.
+func TestLagniappeExcludeFromBase(t *testing.T) {
+	dir := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	write := func(path, text string) {
+		t.Helper()
+		file := filepath.Join(dir, filepath.FromSlash(path))
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git("init", "-q", "-b", "main")
+	git("config", "user.name", "Test")
+	git("config", "user.email", "test@example.invalid")
+	write("spec.md", "a spec\n")
+	write("app/main.go", "package main\n")
+	write("testdata/old.json", `{"fixture": "a line long enough for git to see the rename"}`+"\n")
+	git("add", "-A")
+	git("commit", "-q", "-m", "init")
+	git("checkout", "-q", "-b", "change")
+	write("app/main.go", "package main\n\nfunc main() {}\n")
+	if err := os.MkdirAll(filepath.Join(dir, "data"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git("mv", "testdata/old.json", "data/new.json")
+	git("add", "-A")
+	git("commit", "-q", "-m", "change")
+	t.Chdir(dir)
+	s := approvingStub(t)
+
+	var out bytes.Buffer
+	code, err := runLagniappe([]string{"--engine", "antigravity", "--spec", "spec.md", "--base", "main", "--runs", "runs",
+		"--exclude", "testdata/"}, &out)
+	if err != nil || code != 0 || !s.ran {
+		t.Fatalf("code %d, err %v, ran %v, output:\n%s", code, err, s.ran, out.String())
+	}
+	if p := s.got.Prompt; !strings.Contains(p, "+func main() {}") || strings.Contains(p, "new.json") || strings.Contains(p, "old.json") {
+		t.Fatalf("the judge's diff isn't just app/main.go:\n%s", p)
+	}
+	rec := lagniappeRecord(t, "runs")
+	if got := rec.Subject.Excluded; len(got) != 1 || got[0] != "data/new.json" {
+		t.Fatalf("record lists %q, want the renamed file's new path", got)
+	}
+}
+
+// SPEC-gumbo-lagniappe-exclude SCN-003. Covers REQ-EXC-006.
+func TestLagniappeExcludeEverythingExitsTwo(t *testing.T) {
+	dir := t.TempDir()
+	spec, diff, runs := filepath.Join(dir, "spec.md"), filepath.Join(dir, "change.diff"), filepath.Join(dir, "runs")
+	for file, text := range map[string]string{spec: "a spec", diff: fileDiff("testdata/big.json")} {
+		if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := approvingStub(t)
+
+	var out bytes.Buffer
+	code, err := runLagniappe([]string{"--engine", "antigravity", "--spec", spec, "--diff", diff, "--runs", runs, "--exclude", "testdata/"}, &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code != 2 || s.ran || !strings.Contains(out.String(), "nothing left to judge") {
+		t.Fatalf("code %d, ran %v, output:\n%s", code, s.ran, out.String())
+	}
+	rec := lagniappeRecord(t, runs)
+	if rec.Result.Status != "skipped" || rec.Verdict != nil || len(rec.Subject.Excluded) != 1 || rec.Subject.Excluded[0] != "testdata/big.json" {
+		t.Fatalf("run record: result %+v, verdict %+v, subject %+v", rec.Result, rec.Verdict, rec.Subject)
 	}
 }
 

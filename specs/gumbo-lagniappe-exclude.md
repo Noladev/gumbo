@@ -61,7 +61,7 @@ Then the judge doesn't run, lagniappe says nothing was left to judge, records th
 
 ## Tasks
 
-- [ ] **TASK-1**: Add `--exclude` to `gumbo lagniappe`, filter the diff by file and list what was left out in the run record. Covers: REQ-EXC-001, REQ-EXC-002, REQ-EXC-003, REQ-EXC-004, REQ-EXC-005, REQ-EXC-006
+- [x] **TASK-1**: Add `--exclude` to `gumbo lagniappe`, filter the diff by file and list what was left out in the run record. Covers: REQ-EXC-001, REQ-EXC-002, REQ-EXC-003, REQ-EXC-004, REQ-EXC-005, REQ-EXC-006
 
 ## Ruling
 
