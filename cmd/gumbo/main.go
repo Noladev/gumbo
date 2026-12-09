@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -35,9 +36,13 @@ Usage:
   gumbo record validate <file>...                     validate run records
   gumbo engines                                       which engines are installed and logged in
   gumbo lagniappe --engine ID --spec FILE [--diff FILE | --base REF] [--model M] [--min-remaining PCT]
+                  [--exclude GLOB]...
                                                       scope-judge a spec, or a change against it;
+                                                      --exclude leaves matching files out of the diff
+                                                      ('*.snap' in any folder, testdata/ and all under it);
                                                       exit 0 approve, 1 veto,
-                                                      2 not started (budget below --min-remaining),
+                                                      2 not started (budget below --min-remaining, or
+                                                      --exclude left nothing to judge),
                                                       3 no verdict (the judge errored, timed out, was
                                                       denied an action or didn't answer with a verdict)
   gumbo dispatch --spec FILE --author ID --judge ID [--base REF] [--max-minutes 30] [--min-remaining PCT]
@@ -262,8 +267,26 @@ func runEngines() error {
 	return nil
 }
 
-// runLagniappe returns the exit code: 0 approve, 1 veto, 2 not started by the budget guard,
-// 3 no verdict (REQ-NOV-003).
+// globs is a repeatable flag: each use adds one glob (REQ-EXC-002).
+type globs []string
+
+func (g *globs) String() string { return strings.Join(*g, ",") }
+
+func (g *globs) Set(v string) error {
+	if v == "" {
+		return fmt.Errorf("a glob can't be empty")
+	}
+	for _, part := range strings.Split(strings.TrimSuffix(v, "/"), "/") {
+		if _, err := path.Match(part, ""); err != nil {
+			return fmt.Errorf("%q isn't a valid glob", v)
+		}
+	}
+	*g = append(*g, v)
+	return nil
+}
+
+// runLagniappe returns the exit code: 0 approve, 1 veto, 2 not started (the budget guard, or
+// every file of the diff excluded, REQ-EXC-006), 3 no verdict (REQ-NOV-003).
 func runLagniappe(args []string, w io.Writer) (int, error) {
 	fs := flag.NewFlagSet("lagniappe", flag.ContinueOnError)
 	engID := fs.String("engine", "", "engine to judge with: claude-code or antigravity (use a different family from the author)")
@@ -274,11 +297,16 @@ func runLagniappe(args []string, w io.Writer) (int, error) {
 	runs := fs.String("runs", filepath.Join(".gumbo", "runs"), "directory for run records")
 	timeout := fs.Duration("timeout", 10*time.Minute, "give up after this long (no verdict)")
 	minRemaining := fs.Float64("min-remaining", 0, "don't start if any allowance window has less than this percentage left")
+	var exclude globs
+	fs.Var(&exclude, "exclude", "leave files matching this glob out of the judged diff (repeatable)")
 	if err := fs.Parse(args); err != nil {
 		return 0, err
 	}
 	if *engID == "" || *specPath == "" {
 		return 0, fmt.Errorf("lagniappe: --engine and --spec are required")
+	}
+	if len(exclude) > 0 && *diffPath == "" && *base == "" {
+		return 0, fmt.Errorf("lagniappe: --exclude needs a diff to filter; give --diff or --base")
 	}
 	if *minRemaining < 0 || *minRemaining > 100 {
 		return 0, fmt.Errorf("lagniappe: --min-remaining must be between 0 and 100")
@@ -300,7 +328,12 @@ func runLagniappe(args []string, w io.Writer) (int, error) {
 			return 0, err
 		}
 	case *base != "":
-		if diff, err = exec.Command("git", "diff", *base+"...HEAD").Output(); err != nil {
+		gitArgs := []string{"diff"}
+		if len(exclude) > 0 {
+			// Paths the globs can be matched against, whatever the user's diff settings.
+			gitArgs = append(gitArgs, "--src-prefix=a/", "--dst-prefix=b/")
+		}
+		if diff, err = exec.Command("git", append(gitArgs, *base+"...HEAD")...).Output(); err != nil {
 			return 0, fmt.Errorf("lagniappe: git diff %s...HEAD: %v", *base, err)
 		}
 		if len(diff) == 0 {
@@ -312,6 +345,7 @@ func runLagniappe(args []string, w io.Writer) (int, error) {
 	out := lagniappe.Judge(ctx, eng, eng.Describe(ctx), lagniappe.Input{
 		SpecPath: filepath.ToSlash(*specPath), Spec: string(spec), Diff: string(diff),
 		Dir: dir, Model: *model, Timeout: *timeout, MinRemaining: *minRemaining,
+		Exclude: exclude,
 	})
 
 	for _, n := range out.Notices {

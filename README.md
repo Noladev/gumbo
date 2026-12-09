@@ -84,6 +84,8 @@ Then, in a repo of yours:
 
 ```sh
 gumbo lagniappe --engine antigravity --spec specs/my-feature.md --base main   # judge a change
+gumbo lagniappe --engine antigravity --spec specs/my-feature.md --base main \
+  --exclude testdata/ --exclude '*.snap'   # the same, leaving fixtures and snapshots out of the diff
 gumbo dispatch --spec specs/my-feature.md --author claude-code --judge antigravity --pr
 gumbo intake --author claude-code --judge antigravity   # the oldest issue a maintainer labelled `approved`
 ```
