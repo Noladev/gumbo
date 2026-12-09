@@ -49,6 +49,8 @@ type Subject struct {
 	Issue string `json:"issue,omitempty"`
 	Spec  string `json:"spec,omitempty"`
 	Task  string `json:"task,omitempty"` // the spec's task, when built by task
+	// Excluded lists the files left out of a judged diff, so a reader knows what wasn't judged.
+	Excluded []string `json:"excluded,omitempty"`
 }
 
 type Budget struct {

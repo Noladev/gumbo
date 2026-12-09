@@ -34,7 +34,9 @@ type Input struct {
 	Spec     string // the spec's text
 	Diff     string // optional: judge this change against the spec
 	Task     string // optional: the diff builds only this task of the spec
-	Dir      string // the workspace the judge may read
+	// Exclude holds globs for files to leave out of the diff before it is judged (REQ-EXC-001).
+	Exclude []string
+	Dir     string // the workspace the judge may read
 	Model    string
 	Timeout  time.Duration
 	// MinRemaining, when above 0, refuses to start if any allowance window the engine reports
@@ -167,6 +169,21 @@ func Judge(ctx context.Context, eng engine.Engine, info engine.Info, in Input) O
 		}
 		rec.Verdict = &record.Verdict{Decision: d, Reasons: reasons}
 		return Outcome{Approved: approved, Reasons: reasons, Notices: notices, Record: rec}
+	}
+
+	// Leave the excluded files out, and stop if that leaves nothing (REQ-EXC-001, REQ-EXC-005,
+	// REQ-EXC-006).
+	if in.Diff != "" && len(in.Exclude) > 0 {
+		kept, left, remaining := Exclude(in.Diff, in.Exclude)
+		in.Diff = kept
+		rec.Subject.Excluded = left
+		if len(left) > 0 && remaining == 0 {
+			why := "nothing was left to judge: every file in the diff matches --exclude"
+			out := finish("skipped", "not started: "+why, false, nil)
+			rec.Verdict = nil
+			out.Blocked = why
+			return out
+		}
 	}
 
 	if info.Problem != "" {

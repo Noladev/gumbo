@@ -39,7 +39,8 @@
         "ref": { "type": "string" },
         "issue": { "type": "string" },
         "spec": { "type": "string" },
-        "task": { "type": "string", "description": "The spec's task this run built, when built by task." }
+        "task": { "type": "string", "description": "The spec's task this run built, when built by task." },
+        "excluded": { "type": "array", "items": { "type": "string" }, "description": "Files left out of the diff a judge was given, by path relative to the repository." }
       }
     },
     "budget": {

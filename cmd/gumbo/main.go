@@ -34,10 +34,14 @@ Usage:
   gumbo pack [--check] [--src plugin] [--out plugins/gumbo]   generate the plugin for every host
   gumbo record validate <file>...                     validate run records
   gumbo engines                                       which engines are installed and logged in
-  gumbo lagniappe --engine ID --spec FILE [--diff FILE | --base REF] [--model M] [--min-remaining PCT]
+  gumbo lagniappe --engine ID --spec FILE [--diff FILE | --base REF] [--exclude GLOB]... [--model M]
+                  [--min-remaining PCT]
                                                       scope-judge a spec, or a change against it;
+                                                      --exclude leaves matching files out of the diff
+                                                      ('*.snap' in any folder, testdata/ and all under it);
                                                       exit 0 approve, 1 veto (errors veto too),
-                                                      2 not started (budget below --min-remaining)
+                                                      2 not started (budget below --min-remaining,
+                                                      or every file excluded)
   gumbo dispatch --spec FILE --author ID --judge ID [--base REF] [--max-minutes 30] [--min-remaining PCT]
                  [--pr [--ci-minutes 30] [--ci-ignore NAME,NAME]]
                                                       build a spec on a fresh branch; checks, review, one retry;
@@ -260,9 +264,24 @@ func runEngines() error {
 	return nil
 }
 
-// runLagniappe returns the exit code: 0 approve, 1 veto, 2 not started by the budget guard.
+// globs is a flag that may be repeated, each use adding one glob (REQ-EXC-002).
+type globs []string
+
+func (g *globs) String() string { return strings.Join(*g, ",") }
+func (g *globs) Set(v string) error {
+	if err := lagniappe.CheckGlob(v); err != nil {
+		return err
+	}
+	*g = append(*g, v)
+	return nil
+}
+
+// runLagniappe returns the exit code: 0 approve, 1 veto, 2 not started (the budget guard, or
+// every file in the diff excluded).
 func runLagniappe(args []string, w io.Writer) (int, error) {
 	fs := flag.NewFlagSet("lagniappe", flag.ContinueOnError)
+	var exclude globs
+	fs.Var(&exclude, "exclude", "leave files matching this `glob` out of the judged diff (repeatable)")
 	engID := fs.String("engine", "", "engine to judge with: claude-code or antigravity (use a different family from the author)")
 	specPath := fs.String("spec", "", "the spec to judge, or to judge the change against")
 	diffPath := fs.String("diff", "", "a diff file to judge against the spec")
@@ -308,7 +327,7 @@ func runLagniappe(args []string, w io.Writer) (int, error) {
 	ctx := context.Background()
 	out := lagniappe.Judge(ctx, eng, eng.Describe(ctx), lagniappe.Input{
 		SpecPath: filepath.ToSlash(*specPath), Spec: string(spec), Diff: string(diff),
-		Dir: dir, Model: *model, Timeout: *timeout, MinRemaining: *minRemaining,
+		Exclude: exclude, Dir: dir, Model: *model, Timeout: *timeout, MinRemaining: *minRemaining,
 	})
 
 	for _, n := range out.Notices {
