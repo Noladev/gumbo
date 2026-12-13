@@ -600,7 +600,11 @@ func ignoreSelf(dir string) error {
 		return err
 	}
 	p := filepath.Join(dir, ".gitignore")
-	if b, err := os.ReadFile(p); err == nil {
+	b, err := os.ReadFile(p)
+	if err != nil && !os.IsNotExist(err) {
+		return nil // an ignore file that can't be read is left as it is
+	}
+	if err == nil {
 		// An ignore file from before the guard: let projects commit the guard list (REQ-GRD-010).
 		for _, line := range strings.Split(string(b), "\n") {
 			if strings.TrimSpace(line) == "!/guarded" {
