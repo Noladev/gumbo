@@ -86,23 +86,22 @@ func StatusLine(input []byte, now time.Time) (string, error) {
 	if in.Model != nil && in.Model.DisplayName != "" {
 		parts = append(parts, in.Model.DisplayName)
 	}
-	snap := claudeSnapshot{SeenAt: now.UTC()}
+	// Merge into the snapshot rather than replace it: an input without one of the windows
+	// mustn't erase a reading of that window that a headless run saved.
+	seen := map[string]savedWindow{}
 	for _, w := range claudeWindows {
 		rl := in.RateLimits[w.key]
 		if rl == nil || rl.UsedPercentage == nil {
 			continue
 		}
-		snap.Windows = append(snap.Windows, savedWindow{Window: w.name, UsedPct: *rl.UsedPercentage, ResetsAt: time.Unix(rl.ResetsAt, 0).UTC()})
+		seen[w.name] = savedWindow{Window: w.name, UsedPct: *rl.UsedPercentage, ResetsAt: time.Unix(rl.ResetsAt, 0).UTC(), SeenAt: now.UTC()}
 		parts = append(parts, fmt.Sprintf("%s %.0f%% used", w.name, *rl.UsedPercentage))
 	}
 	line := strings.Join(parts, " · ")
 	if line == "" {
 		line = "Claude Code"
 	}
-	if len(snap.Windows) == 0 {
-		return line, nil
-	}
-	return line, saveSnapshot(snap)
+	return line, saveWindows(seen, now)
 }
 
 // parseRateLimitEvent reads one stream-json rate_limit_event. ok is false for any event Gumbo
@@ -130,7 +129,7 @@ func parseRateLimitEvent(b []byte, seen time.Time) (savedWindow, bool) {
 	return savedWindow{}, false
 }
 
-// saveWindows writes the windows a headless run reported into the snapshot, keeping the saved
+// saveWindows writes the windows a headless run or the status line reported into the snapshot, keeping the saved
 // values of windows it didn't report (REQ-LDP-006), and keeping a saved window that was seen
 // after the run's report of it: a long run can finish after the status line saved a newer
 // reading, and the older one would show more allowance than is left.

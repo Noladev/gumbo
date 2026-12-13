@@ -445,3 +445,25 @@ func TestHeadlessRunKeepsNewerSavedWindow(t *testing.T) {
 		t.Fatalf("a newer reading didn't replace an older one: %+v, %v", ws, err)
 	}
 }
+
+// Covers REQ-BUD-008: a status line input without the weekly window keeps the weekly reading a
+// headless run saved, so --min-remaining still sees it.
+func TestStatusLineKeepsWindowsItDoesntReport(t *testing.T) {
+	t.Setenv("GUMBO_HOME", t.TempDir())
+	t1 := time.Now().UTC().Truncate(time.Second)
+	t2 := t1.Add(time.Minute)
+	fiveReset, weekReset := t1.Add(time.Hour), t1.Add(48*time.Hour)
+	week := savedWindow{Window: "weekly", UsedPct: 90, ResetsAt: weekReset, SeenAt: t1}
+	if err := saveWindows(map[string]savedWindow{"weekly": week}, t1); err != nil {
+		t.Fatal(err)
+	}
+	in := fmt.Sprintf(`{"rate_limits":{"five_hour":{"used_percentage":10,"resets_at":%d}}}`, fiveReset.Unix())
+	if _, err := StatusLine([]byte(in), t2); err != nil {
+		t.Fatal(err)
+	}
+	ws, err := claudeBudget(t2)
+	if err != nil || len(ws) != 2 || ws[0].Window != "5h" || ws[0].RemainingPct != 90 || !ws[0].AsOf.Equal(t2) ||
+		ws[1].Window != "weekly" || ws[1].RemainingPct != 10 || !ws[1].AsOf.Equal(t1) {
+		t.Fatalf("budget %+v, %v", ws, err)
+	}
+}
