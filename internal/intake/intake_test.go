@@ -289,3 +289,18 @@ func (f fakeEngine) Budget(context.Context) ([]engine.Window, error) { return ni
 func (f fakeEngine) Run(context.Context, engine.Request) (*engine.Result, error) {
 	return nil, fmt.Errorf("not used")
 }
+
+// SPEC-gumbo-guard SCN-007. Covers REQ-GRD-012.
+func TestReportNamesGuardedFiles(t *testing.T) {
+	r := ready
+	r.Code, r.Guarded = dispatch.NotReady, []string{"a_test.txt", ".gumbo/extra"}
+	got := Report(&r)
+	for _, want := range []string{"stays a draft", "a person needs to review it: `a_test.txt`, `.gumbo/extra`."} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("report lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(Report(&ready), "a person needs to review") {
+		t.Fatal("a report with no guarded files mentions them")
+	}
+}

@@ -21,6 +21,8 @@ for the engine and platform rules, [docs/ROADMAP.md](docs/ROADMAP.md) for what's
   (task by task when `.gumbo/tasks` names a tasks command, such as `roux tasks`)
 - Take the oldest approved issue (label `approved`, a `Spec: <path>` line) to a pull request:
   `go run ./cmd/gumbo intake --author claude-code --judge antigravity`
+- A dispatch whose change modifies, deletes or renames a file `.gumbo/guarded` lists (tests and check
+  tooling) goes to a person: it exits 1 and a pull request stays a draft.
 - See the checks a dispatch locks, and their hash: `go run ./cmd/gumbo checks`; run them as a
   dispatch does: `go run ./cmd/gumbo checks --run`
 - Specs (Roux format) and their test trace: `go run github.com/Noladev/firstroux/cmd/roux@<commit in ci.yml> check --trace .`

@@ -99,6 +99,9 @@ type Result struct {
 	PR       string // the pull request's URL
 	PRReady  bool   // marked ready for review
 	CI       []*CIWait
+	Guarded  []string // files the change touches that decide whether checks pass (SPEC-gumbo-guard)
+
+	guards []string // the globs in .gumbo/guarded at the base
 }
 
 // Run performs a dispatch. An error means something broke in Gumbo or git, not that the
@@ -203,6 +206,12 @@ func Run(ctx context.Context, c Config) (*Result, error) {
 		return nil, fmt.Errorf("creating the worktree: %w", err)
 	}
 	r.Hash = Hash(raw)
+	// The guarded files, as they are at the base (REQ-GRD-001, REQ-GRD-009).
+	if globs, ok := readGuard(ctx, c.Repo, r.Base); ok {
+		r.guards = globs
+	} else {
+		r.Notices = append(r.Notices, "no "+GuardFile+" at the base, so only files under .gumbo/ were guarded")
+	}
 	fmt.Fprintf(c.Log, "dispatch %s: branch %s in %s, %d checks locked (%s)\n", r.RunID, r.Branch, r.Worktree, len(checks), r.Hash[:12])
 
 	// Tasks (REQ-DTK-002 to REQ-DTK-005). Without any, the whole spec is one unit of work.
@@ -258,9 +267,14 @@ func Run(ctx context.Context, c Config) (*Result, error) {
 	r.Code = NotReady
 	if last := r.Attempts[len(r.Attempts)-1]; last.Status == "approved" {
 		r.Code = Ready
+		// A change to what decides passing goes to a person (REQ-GRD-002 to REQ-GRD-004).
+		if !guardOK(ctx, r) {
+			r.Code = NotReady
+			fmt.Fprintf(c.Log, "the change touches guarded files, so a person needs to review it: %s\n", strings.Join(r.Guarded, ", "))
+		}
 	}
 	r.Evidence = filepath.Join(r.RunDir, "evidence.md")
-	if r.Code == Ready && c.PR {
+	if c.PR && (r.Code == Ready || len(r.Guarded) > 0) {
 		code, err := publish(ctx, c, r, string(spec), checks)
 		if err != nil {
 			return nil, err
@@ -586,11 +600,20 @@ func ignoreSelf(dir string) error {
 		return err
 	}
 	p := filepath.Join(dir, ".gitignore")
-	if _, err := os.Stat(p); err == nil {
-		return nil
+	if b, err := os.ReadFile(p); err == nil {
+		// An ignore file from before the guard: let projects commit the guard list (REQ-GRD-010).
+		for _, line := range strings.Split(string(b), "\n") {
+			if strings.TrimSpace(line) == "!/guarded" {
+				return nil
+			}
+		}
+		if len(b) > 0 && b[len(b)-1] != '\n' {
+			b = append(b, '\n')
+		}
+		return os.WriteFile(p, append(b, "!/guarded\n"...), 0o644)
 	}
-	// Everything here but the checks list and tasks command, which projects commit.
-	return os.WriteFile(p, []byte("# Gumbo's working files: worktrees and run records.\n/*\n!/checks\n!/tasks\n"), 0o644)
+	// Everything here but the checks list, tasks command and guard list, which projects commit.
+	return os.WriteFile(p, []byte("# Gumbo's working files: worktrees and run records.\n/*\n!/checks\n!/tasks\n!/guarded\n"), 0o644)
 }
 
 func writeRecord(dir string, rec *record.Record) error {
@@ -621,6 +644,10 @@ func Evidence(c Config, r *Result) string {
 	var b strings.Builder
 	state := "NOT READY"
 	switch {
+	case len(r.Guarded) > 0 && r.PR != "":
+		state = "NEEDS A PERSON, pull request stays a draft"
+	case len(r.Guarded) > 0:
+		state = "NEEDS A PERSON"
 	case r.PRReady:
 		state = "READY, pull request ready for review"
 	case r.Code == Ready && r.PR == "":
@@ -646,6 +673,13 @@ func Evidence(c Config, r *Result) string {
 	}
 	for _, n := range r.Notices {
 		fmt.Fprintf(&b, "- Note: %s\n", n)
+	}
+	if len(r.Guarded) > 0 {
+		// REQ-GRD-005.
+		fmt.Fprintf(&b, "\n## A person needs to review this change\n\nIt touches files that decide whether the checks pass (those `%s` lists, and anything under `.gumbo/`), so passing checks don't count as ready:\n\n", GuardFile)
+		for _, f := range r.Guarded {
+			fmt.Fprintf(&b, "- `%s`\n", f)
+		}
 	}
 	for _, a := range r.Attempts {
 		if a.CIRound > 0 {

@@ -108,6 +108,9 @@ func publish(ctx context.Context, c Config, r *Result, spec string, checks []str
 	}
 	r.PR = pr
 	fmt.Fprintf(c.Log, "pull request (draft): %s\n", pr)
+	if len(r.Guarded) > 0 {
+		return NotReady, nil // a person reviews it as a draft, with no CI rounds (REQ-GRD-006)
+	}
 
 	for round := 0; ; round++ {
 		w := waitCI(ctx, c, r, round, sha)
@@ -137,6 +140,9 @@ func publish(ctx context.Context, c Config, r *Result, spec string, checks []str
 		}
 		if sha, err = push(ctx, r); err != nil {
 			return fail("pushing CI round " + fmt.Sprint(round+1) + " failed: " + err.Error())
+		}
+		if !guardOK(ctx, r) {
+			return NotReady, nil // the round touched a guarded file (REQ-GRD-007)
 		}
 		if err := writeEvidence(c, r); err == nil {
 			if err := c.Forge.SetBody(ctx, r.Worktree, pr, r.Evidence); err != nil {
