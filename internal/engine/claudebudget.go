@@ -131,7 +131,9 @@ func parseRateLimitEvent(b []byte, seen time.Time) (savedWindow, bool) {
 }
 
 // saveWindows writes the windows a headless run reported into the snapshot, keeping the saved
-// values of windows it didn't report (REQ-LDP-006).
+// values of windows it didn't report (REQ-LDP-006), and keeping a saved window that was seen
+// after the run's report of it: a long run can finish after the status line saved a newer
+// reading, and the older one would show more allowance than is left.
 func saveWindows(seen map[string]savedWindow, now time.Time) error {
 	if len(seen) == 0 {
 		return nil
@@ -140,20 +142,30 @@ func saveWindows(seen map[string]savedWindow, now time.Time) error {
 	if err != nil {
 		old = nil // an unreadable snapshot has nothing worth keeping
 	}
+	incoming := map[string]savedWindow{}
+	for name, w := range seen {
+		if w.SeenAt.IsZero() {
+			w.SeenAt = now.UTC()
+		}
+		incoming[name] = w
+	}
 	snap := claudeSnapshot{SeenAt: now.UTC()}
 	if old != nil {
 		for _, w := range old.Windows {
-			if _, ok := seen[w.Window]; ok {
-				continue
-			}
 			if w.SeenAt.IsZero() {
 				w.SeenAt = old.SeenAt
+			}
+			if s, ok := incoming[w.Window]; ok {
+				if !w.SeenAt.After(s.SeenAt) {
+					continue // the run's reading is as new or newer
+				}
+				delete(incoming, w.Window)
 			}
 			snap.Windows = append(snap.Windows, w)
 		}
 	}
 	for _, w := range claudeWindows {
-		if s, ok := seen[w.name]; ok {
+		if s, ok := incoming[w.name]; ok {
 			snap.Windows = append(snap.Windows, s)
 		}
 	}

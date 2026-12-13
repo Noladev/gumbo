@@ -185,7 +185,9 @@ func (c *Claude) Run(ctx context.Context, req Request) (*Result, error) {
 		// result: the snapshot is only ever a best reading.
 		_ = saveWindows(stream.windows, time.Now())
 	}
-	if err != nil && stream.first == nil {
+	// A run that ends before its result event (a timeout, a crash) keeps its command error and
+	// stderr; a stream with only an init line in it says nothing about why the run stopped.
+	if err != nil && stream.result == nil {
 		msg := strings.TrimSpace(stderr.String())
 		if len(msg) > 2000 {
 			msg = msg[:2000] + "…"

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -259,6 +260,11 @@ func TestMain(m *testing.M) {
 			os.Exit(3)
 		}
 		os.Stdout.Write(b)
+		if msg := os.Getenv("GUMBO_FAKE_CLAUDE_FAIL"); msg != "" {
+			// A run that stops early: Claude Code complains on stderr and exits non-zero.
+			os.Stderr.WriteString(msg)
+			os.Exit(2)
+		}
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
@@ -387,4 +393,55 @@ func TestParseClaudeStreamNeedsResult(t *testing.T) {
 		t.Fatalf("%v, %v", ws, err)
 	}
 	checkResult(t, r)
+}
+
+// Covers REQ-LDP-004: a run that stops after its init line (a timeout, a crash) reports why it
+// stopped, not that its stream had no result.
+func TestHeadlessRunKeepsCommandError(t *testing.T) {
+	t.Setenv("GUMBO_HOME", t.TempDir())
+	stream := filepath.Join(t.TempDir(), "stream.jsonl")
+	if err := os.WriteFile(stream, []byte(claudeStreamInit+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GUMBO_FAKE_CLAUDE", stream)
+	t.Setenv("GUMBO_FAKE_CLAUDE_FAIL", "stopped early")
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = (&Claude{Bin: exe}).Run(context.Background(), Request{Prompt: "p", Timeout: time.Minute})
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || !strings.Contains(err.Error(), "stopped early") {
+		t.Fatalf("the command's error was lost: %v", err)
+	}
+}
+
+// Covers REQ-LDP-002: a headless run saves the windows it saw, but a saved reading taken after
+// the run's own report of that window stays; a newer report from the run still replaces it.
+func TestHeadlessRunKeepsNewerSavedWindow(t *testing.T) {
+	t.Setenv("GUMBO_HOME", t.TempDir())
+	t1 := time.Now().UTC().Truncate(time.Second)
+	t2, t3 := t1.Add(time.Minute), t1.Add(2*time.Minute)
+	weekReset := t1.Add(48 * time.Hour)
+	in := fmt.Sprintf(`{"rate_limits":{"seven_day":{"used_percentage":95,"resets_at":%d}}}`, weekReset.Unix())
+	if _, err := StatusLine([]byte(in), t2); err != nil {
+		t.Fatal(err)
+	}
+	older := savedWindow{Window: "weekly", UsedPct: 30, ResetsAt: weekReset, SeenAt: t1}
+	if err := saveWindows(map[string]savedWindow{"weekly": older}, t3); err != nil {
+		t.Fatal(err)
+	}
+	ws, err := claudeBudget(t3)
+	if err != nil || len(ws) != 1 || ws[0].RemainingPct != 5 || !ws[0].AsOf.Equal(t2) {
+		t.Fatalf("an older reading replaced a newer one: %+v, %v", ws, err)
+	}
+
+	newer := savedWindow{Window: "weekly", UsedPct: 97, ResetsAt: weekReset, SeenAt: t3}
+	if err := saveWindows(map[string]savedWindow{"weekly": newer}, t3); err != nil {
+		t.Fatal(err)
+	}
+	ws, err = claudeBudget(t3)
+	if err != nil || len(ws) != 1 || ws[0].RemainingPct < 2.999 || ws[0].RemainingPct > 3.001 || !ws[0].AsOf.Equal(t3) {
+		t.Fatalf("a newer reading didn't replace an older one: %+v, %v", ws, err)
+	}
 }
