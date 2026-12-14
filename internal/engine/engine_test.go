@@ -296,7 +296,7 @@ const claudeStreamInit = `{"type":"system","subtype":"init","model":"claude-opus
 const claudeStreamReply = `{"type":"assistant","message":{"content":[{"type":"text","text":"ok"}]}}`
 
 func rateLimitEvent(window string, used float64, resets time.Time) string {
-	return fmt.Sprintf(`{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","rateLimitType":%q,"utilization":%g,"resetsAt":%d}}`, window, used, resets.Unix())
+	return fmt.Sprintf(`{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","rateLimitType":%[1]q,"resetsAt":%[3]d,"unifiedWindows":{%[1]q:{"utilization":%[2]g,"resetsAt":%[3]d,"status":"allowed"}}}}`, window, used, resets.Unix())
 }
 
 func checkResult(t *testing.T, r *Result) {
@@ -338,9 +338,12 @@ func TestHeadlessRunWithoutAllowanceKeepsSnapshot(t *testing.T) {
 	}
 	unrecognised := []string{
 		`{"type":"rate_limit_event","rate_limit_info":{"status":"allowed"}}`,
-		`{"type":"rate_limit_event","rate_limit_info":{"rateLimitType":"five_hour","utilization":"lots","resetsAt":1}}`,
-		`{"type":"rate_limit_event","rate_limit_info":{"rateLimitType":"five_hour","utilization":45,"resetsAt":1}}`,
-		`{"type":"rate_limit_event","rate_limit_info":{"rateLimitType":"overage","utilization":0.5,"resetsAt":1}}`,
+		`{"type":"rate_limit_event","rate_limit_info":{"rateLimitType":"five_hour","utilization":0.5,"resetsAt":1}}`,
+		`{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":"lots","resetsAt":1}}}}`,
+		`{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":45,"resetsAt":1}}}}`,
+		`{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":0.5}}}}`,
+		`{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"overage":{"utilization":0.5,"resetsAt":1}}}}`,
+		`{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":[]}}`,
 		`{"type":"rate_limit_event","rate_limit_info":[]}`,
 	}
 	for _, lines := range [][]string{
@@ -380,6 +383,33 @@ func TestHeadlessRunKeepsLastReportAndOtherWindows(t *testing.T) {
 	ws, _ := claudeBudget(now)
 	if len(ws) != 2 || ws[0].Window != "5h" || !ws[0].AsOf.Equal(now) {
 		t.Errorf("budget %+v", ws)
+	}
+}
+
+// SPEC-gumbo-ledger-dispatch SCN-005. Covers REQ-LDP-007: the windows come from
+// rate_limit_info.unifiedWindows, and entries other than five_hour and seven_day are ignored.
+func TestHeadlessRunReadsUnifiedWindows(t *testing.T) {
+	t.Setenv("GUMBO_HOME", t.TempDir())
+	ev := `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1738857600,"rateLimitType":"seven_day","unifiedWindows":{"seven_day":{"utilization":0.3,"resetsAt":1738857600,"status":"allowed"},"seven_day_overage_included":{"utilization":0.5,"resetsAt":1738857600,"status":"allowed"}}}}`
+	checkResult(t, runFakeClaude(t, claudeStreamInit, claudeStreamReply, ev, claudeStreamResult))
+
+	snap, err := readSnapshot()
+	if err != nil || snap == nil || len(snap.Windows) != 1 {
+		t.Fatalf("snapshot %+v, %v", snap, err)
+	}
+	w := snap.Windows[0]
+	if w.Window != "weekly" || w.UsedPct < 29.999 || w.UsedPct > 30.001 || !w.ResetsAt.Equal(time.Unix(1738857600, 0)) {
+		t.Fatalf("weekly window %+v", w)
+	}
+}
+
+// Covers REQ-LDP-007: one event can report both windows.
+func TestParseRateLimitEventReadsBothWindows(t *testing.T) {
+	seen := time.Now()
+	ws := parseRateLimitEvent([]byte(`{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":0.25,"resetsAt":1738425600},"seven_day":{"utilization":1,"resetsAt":1738857600},"other":{"utilization":0.9,"resetsAt":1}}}}`), seen)
+	if len(ws) != 2 || ws[0].Window != "5h" || ws[0].UsedPct != 25 || !ws[0].ResetsAt.Equal(time.Unix(1738425600, 0)) ||
+		ws[1].Window != "weekly" || ws[1].UsedPct != 100 || !ws[1].ResetsAt.Equal(time.Unix(1738857600, 0)) {
+		t.Fatalf("windows %+v", ws)
 	}
 }
 
