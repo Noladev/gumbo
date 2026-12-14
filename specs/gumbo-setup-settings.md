@@ -66,7 +66,7 @@ Then nothing changes, the second's plan says linear history needs squash or reba
 
 ## Tasks
 
-- [ ] **TASK-1**: Plan and apply the repository settings in `gumbo setup`. Covers: REQ-SST-001, REQ-SST-002, REQ-SST-003, REQ-SST-004, REQ-SST-005, REQ-SST-006, REQ-SST-007, REQ-SST-008, REQ-SST-009, REQ-SST-010, REQ-SST-011, REQ-SST-012, REQ-SST-013, REQ-SST-014, REQ-SST-015
+- [x] **TASK-1**: Plan and apply the repository settings in `gumbo setup`. Covers: REQ-SST-001, REQ-SST-002, REQ-SST-003, REQ-SST-004, REQ-SST-005, REQ-SST-006, REQ-SST-007, REQ-SST-008, REQ-SST-009, REQ-SST-010, REQ-SST-011, REQ-SST-012, REQ-SST-013, REQ-SST-014, REQ-SST-015
 
 ## Sources
 

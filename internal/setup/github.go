@@ -143,6 +143,138 @@ func (GitHub) SaveRuleset(ctx context.Context, dir string, r Ruleset) (int, erro
 	return saved.ID, nil
 }
 
+// notFound reports whether gh failed because the forge answered 404, which some settings
+// endpoints use to say a feature is off.
+func notFound(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "HTTP 404")
+}
+
+func (GitHub) Settings(ctx context.Context, dir string) (Settings, error) {
+	out, err := gh(ctx, dir, nil, "api", "repos/{owner}/{repo}")
+	if err != nil {
+		return Settings{}, err
+	}
+	type status struct {
+		Status string `json:"status"`
+	}
+	var repo struct {
+		DeleteBranchOnMerge bool `json:"delete_branch_on_merge"`
+		AllowMergeCommit    bool `json:"allow_merge_commit"`
+		AllowSquashMerge    bool `json:"allow_squash_merge"`
+		AllowRebaseMerge    bool `json:"allow_rebase_merge"`
+		Security            struct {
+			SecretScanning status `json:"secret_scanning"`
+			PushProtection status `json:"secret_scanning_push_protection"`
+		} `json:"security_and_analysis"`
+	}
+	if err := json.Unmarshal(out, &repo); err != nil {
+		return Settings{}, err
+	}
+	s := Settings{
+		DeleteBranchOnMerge: repo.DeleteBranchOnMerge,
+		AllowMergeCommit:    repo.AllowMergeCommit,
+		AllowSquashMerge:    repo.AllowSquashMerge,
+		AllowRebaseMerge:    repo.AllowRebaseMerge,
+		SecretScanning:      repo.Security.SecretScanning.Status == "enabled",
+		PushProtection:      repo.Security.PushProtection.Status == "enabled",
+	}
+	wf, err := workflowPermissions(ctx, dir)
+	if err != nil {
+		return Settings{}, err
+	}
+	s.WorkflowPermissions = wf.Default
+	s.WorkflowsApprovePRs = wf.CanApprove
+
+	// Dependabot alerts answer 204 when on and 404 when off.
+	if _, err := gh(ctx, dir, nil, "api", "repos/{owner}/{repo}/vulnerability-alerts"); err == nil {
+		s.DependabotAlerts = true
+	} else if !notFound(err) {
+		return Settings{}, err
+	}
+	var enabled struct {
+		Enabled bool `json:"enabled"`
+	}
+	if out, err := gh(ctx, dir, nil, "api", "repos/{owner}/{repo}/automated-security-fixes"); err == nil {
+		if err := json.Unmarshal(out, &enabled); err != nil {
+			return Settings{}, err
+		}
+		s.SecurityUpdates = enabled.Enabled
+	} else if !notFound(err) {
+		return Settings{}, err
+	}
+	enabled.Enabled = false
+	if out, err := gh(ctx, dir, nil, "api", "repos/{owner}/{repo}/private-vulnerability-reporting"); err == nil {
+		if err := json.Unmarshal(out, &enabled); err != nil {
+			return Settings{}, err
+		}
+		s.PrivateReporting = enabled.Enabled
+	} else if !notFound(err) {
+		return Settings{}, err
+	}
+	return s, nil
+}
+
+type ghWorkflowPermissions struct {
+	Default    string `json:"default_workflow_permissions"`
+	CanApprove bool   `json:"can_approve_pull_request_reviews"`
+}
+
+func workflowPermissions(ctx context.Context, dir string) (ghWorkflowPermissions, error) {
+	var wf ghWorkflowPermissions
+	out, err := gh(ctx, dir, nil, "api", "repos/{owner}/{repo}/actions/permissions/workflow")
+	if err != nil {
+		return wf, err
+	}
+	err = json.Unmarshal(out, &wf)
+	return wf, err
+}
+
+func (GitHub) ChangeSetting(ctx context.Context, dir string, k Setting) error {
+	patch := func(body string) error {
+		_, err := gh(ctx, dir, []byte(body), "api", "-X", "PATCH", "repos/{owner}/{repo}", "--input", "-")
+		return err
+	}
+	put := func(path string) error {
+		_, err := gh(ctx, dir, nil, "api", "-X", "PUT", "repos/{owner}/{repo}/"+path)
+		return err
+	}
+	// The workflow endpoint takes both values; the one not being changed is sent as it is.
+	workflow := func(change func(*ghWorkflowPermissions)) error {
+		wf, err := workflowPermissions(ctx, dir)
+		if err != nil {
+			return err
+		}
+		change(&wf)
+		body, err := json.Marshal(wf)
+		if err != nil {
+			return err
+		}
+		_, err = gh(ctx, dir, body, "api", "-X", "PUT", "repos/{owner}/{repo}/actions/permissions/workflow", "--input", "-")
+		return err
+	}
+	switch k {
+	case DeleteMergedBranches:
+		return patch(`{"delete_branch_on_merge":true}`)
+	case MergeCommitsOff:
+		return patch(`{"allow_merge_commit":false}`)
+	case ReadOnlyWorkflowTokens:
+		return workflow(func(wf *ghWorkflowPermissions) { wf.Default = "read" })
+	case WorkflowsCantApprove:
+		return workflow(func(wf *ghWorkflowPermissions) { wf.CanApprove = false })
+	case DependabotAlertsOn:
+		return put("vulnerability-alerts")
+	case SecurityUpdatesOn:
+		return put("automated-security-fixes")
+	case SecretScanningOn:
+		return patch(`{"security_and_analysis":{"secret_scanning":{"status":"enabled"}}}`)
+	case PushProtectionOn:
+		return patch(`{"security_and_analysis":{"secret_scanning_push_protection":{"status":"enabled"}}}`)
+	case PrivateReportingOn:
+		return put("private-vulnerability-reporting")
+	}
+	return fmt.Errorf("unknown setting %q", k)
+}
+
 type ghRule struct {
 	Type       string                     `json:"type"`
 	Parameters map[string]json.RawMessage `json:"parameters,omitempty"`

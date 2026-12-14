@@ -1,7 +1,8 @@
 // Package setup gives a repository one ruleset on its default branch, built from published
 // guidance (SPEC-gumbo-setup): no deletion or force push, a pull request with review, linear
-// history and passing checks. It plans first, changes nothing without Apply, and never
-// loosens a rule that is already stricter.
+// history and passing checks. It also plans safe repository settings (SPEC-gumbo-setup-settings,
+// settings.go). It plans first, changes nothing without Apply, and never loosens a rule or
+// setting that is already stricter.
 package setup
 
 import (
@@ -117,6 +118,10 @@ type Forge interface {
 	Rulesets(ctx context.Context, dir string) ([]Ruleset, error)
 	// SaveRuleset creates the ruleset when its ID is 0, or replaces it, and returns its ID.
 	SaveRuleset(ctx context.Context, dir string, r Ruleset) (int, error)
+	// Settings returns the repository's settings beyond its rulesets.
+	Settings(ctx context.Context, dir string) (Settings, error)
+	// ChangeSetting makes one setting change, which only moves a setting towards its safe value.
+	ChangeSetting(ctx context.Context, dir string, k Setting) error
 }
 
 // Change is one planned change to the ruleset; each is one call to the forge.
@@ -293,8 +298,8 @@ type Config struct {
 	W     io.Writer
 }
 
-// Run plans the ruleset and prints the plan, or with Apply makes each change and prints it.
-// It returns 0, or 1 when the forge refused a change (REQ-SET-011).
+// Run plans the ruleset and the repository's settings and prints the plan, or with Apply makes
+// each change and prints it. It returns 0, or 1 when the forge refused a change (REQ-SET-011).
 func Run(ctx context.Context, c Config) (int, error) {
 	repo, err := c.Forge.Repo(ctx, c.Repo)
 	if err != nil {
@@ -318,31 +323,74 @@ func Run(ctx context.Context, c Config) (int, error) {
 		}
 		plan = MakePlan(repo, writers, checks, rulesets)
 	}
+	settings, err := c.Forge.Settings(ctx, c.Repo)
+	if err != nil {
+		return 0, fmt.Errorf("setup: reading repository settings: %w", err)
+	}
+	sp := MakeSettingsPlan(repo, settings)
+
 	w := c.W
 	fmt.Fprintf(w, "gumbo setup: %s, default branch %s\n", repo.Name, repo.DefaultBranch)
 	if plan.NoRuleset != "" {
 		fmt.Fprintln(w, plan.NoRuleset)
-		return 0, nil
+	} else {
+		for _, k := range plan.Kept {
+			fmt.Fprintln(w, "kept:", k)
+		}
+		for _, n := range plan.Notes {
+			fmt.Fprintln(w, "note:", n)
+		}
+		if len(plan.Changes) == 0 {
+			fmt.Fprintln(w, "ruleset "+Name+" is already in place; nothing to change")
+		}
 	}
-	for _, k := range plan.Kept {
-		fmt.Fprintln(w, "kept:", k)
+	// REQ-SST-014, REQ-SST-015, REQ-SST-012
+	for _, s := range sp.InPlace {
+		fmt.Fprintln(w, "in place:", s)
 	}
-	for _, n := range plan.Notes {
+	for _, n := range sp.Notes {
 		fmt.Fprintln(w, "note:", n)
 	}
-	if len(plan.Changes) == 0 {
-		fmt.Fprintln(w, "ruleset "+Name+" is already in place; nothing to change")
+	for _, n := range sp.NotSetUp {
+		fmt.Fprintln(w, "not set up:", n)
+	}
+	if len(sp.Changes) == 0 {
+		fmt.Fprintln(w, "repository settings are already in place; nothing to change")
+	}
+	if len(plan.Changes) == 0 && len(sp.Changes) == 0 {
 		return 0, nil
 	}
-	if !c.Apply { // REQ-SET-001
-		fmt.Fprintf(w, "planned changes to ruleset %s:\n", Name)
-		for _, ch := range plan.Changes {
-			fmt.Fprintln(w, "  -", ch.Summary)
+
+	if !c.Apply { // REQ-SET-001, REQ-SST-010
+		if len(plan.Changes) > 0 {
+			fmt.Fprintf(w, "planned changes to ruleset %s:\n", Name)
+			for _, ch := range plan.Changes {
+				fmt.Fprintln(w, "  -", ch.Summary)
+			}
+		}
+		if len(sp.Changes) > 0 {
+			fmt.Fprintln(w, "planned changes to repository settings:")
+			for _, ch := range sp.Changes {
+				fmt.Fprintln(w, "  -", ch.Summary)
+			}
 		}
 		fmt.Fprintln(w, "nothing changed; run `gumbo setup --apply` to make these changes")
 		return 0, nil
 	}
-	// REQ-SET-002, REQ-SET-011
+
+	// REQ-SET-002, REQ-SET-011, REQ-SST-009: every change, ruleset first, stopping at a refusal.
+	notMade := func(from int) {
+		for i, ch := range plan.Changes {
+			if i >= from {
+				fmt.Fprintln(w, "not made:", ch.Summary)
+			}
+		}
+		for i, ch := range sp.Changes {
+			if len(plan.Changes)+i >= from {
+				fmt.Fprintln(w, "not made:", ch.Summary)
+			}
+		}
+	}
 	state := plan.Start.clone()
 	for i, ch := range plan.Changes {
 		next := state.clone()
@@ -350,13 +398,19 @@ func Run(ctx context.Context, c Config) (int, error) {
 		id, err := c.Forge.SaveRuleset(ctx, c.Repo, next)
 		if err != nil {
 			fmt.Fprintf(w, "refused: %s: %v\n", ch.Summary, err)
-			for _, rest := range plan.Changes[i+1:] {
-				fmt.Fprintln(w, "not made:", rest.Summary)
-			}
+			notMade(i + 1)
 			return 1, nil
 		}
 		next.ID = id
 		state = next
+		fmt.Fprintln(w, "made:", ch.Summary)
+	}
+	for i, ch := range sp.Changes {
+		if err := c.Forge.ChangeSetting(ctx, c.Repo, ch.Key); err != nil {
+			fmt.Fprintf(w, "refused: %s: %v\n", ch.Summary, err)
+			notMade(len(plan.Changes) + i + 1)
+			return 1, nil
+		}
 		fmt.Fprintln(w, "made:", ch.Summary)
 	}
 	return 0, nil
