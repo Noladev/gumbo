@@ -10,6 +10,8 @@ package lagniappe
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -44,6 +46,14 @@ type Input struct {
 	MinRemaining float64
 	// Exclude holds globs: files of the diff whose path matches one aren't judged (REQ-EXC-001).
 	Exclude []string
+	// Rulings are files of rulings made after the spec, in the order given (REQ-RUL-003).
+	Rulings []Ruling
+}
+
+// Ruling is one rulings file: its path, shown to the judge and recorded, and its text.
+type Ruling struct {
+	Path string
+	Text string
 }
 
 // Outcome is the judgement plus the run record that documents it.
@@ -109,6 +119,7 @@ func Prompt(in Input) string {
 		b.WriteString(diffRubric)
 	}
 	fmt.Fprintf(&b, "\n\n<spec path=%q>\n%s\n</spec>\n", in.SpecPath, strings.TrimSpace(in.Spec))
+	writeRulings(&b, in.Rulings)
 	if in.Task != "" {
 		fmt.Fprintf(&b, "\n<task>\n%s\n</task>\n", strings.TrimSpace(in.Task))
 		b.WriteString("\nThe diff builds only the task above, one slice of the spec. Judge it against that task: " +
@@ -122,6 +133,24 @@ func Prompt(in Input) string {
 	}
 	b.WriteString("\nAnswer only with the JSON verdict.")
 	return b.String()
+}
+
+// writeRulings gives the judge each rulings file after the spec, in the order given, marked as
+// rulings made after the spec, with the rule that a ruling wins over the spec (REQ-RUL-001,
+// REQ-RUL-002, REQ-RUL-003) and a later file over an earlier one (REQ-RUL-006).
+func writeRulings(b *strings.Builder, rulings []Ruling) {
+	if len(rulings) == 0 {
+		return
+	}
+	for _, r := range rulings {
+		fmt.Fprintf(b, "\n<rulings path=%q>\n%s\n</rulings>\n", r.Path, strings.TrimSpace(r.Text))
+	}
+	b.WriteString("\nThe rulings above were made after the spec was written, on questions it left open or got wrong. " +
+		"Where a ruling and the spec disagree, the ruling wins, and a change a ruling allows is not scope creep.")
+	if len(rulings) > 1 {
+		b.WriteString(" Where two rulings files disagree, the later one wins.")
+	}
+	b.WriteString("\n")
 }
 
 // writeFiles puts the full text of each file the diff adds or changes, as it stands in dir,
@@ -206,6 +235,11 @@ func Judge(ctx context.Context, eng engine.Engine, info engine.Info, in Input) O
 		StartedAt: time.Now().UTC(),
 		Engine:    record.Engine{ID: eng.ID(), Version: info.Version, Model: in.Model},
 		Subject:   &record.Subject{Spec: in.SpecPath},
+	}
+	// Each rulings file's path and hash (REQ-RUL-005).
+	for _, r := range in.Rulings {
+		sum := sha256.Sum256([]byte(r.Text))
+		rec.Subject.Rulings = append(rec.Subject.Rulings, record.RulingsFile{Path: r.Path, SHA256: hex.EncodeToString(sum[:])})
 	}
 	var notices []string
 	// noVerdict ends a run the judge never judged: the cause is the summary, and the record

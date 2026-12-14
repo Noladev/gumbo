@@ -38,15 +38,18 @@ Usage:
   gumbo record validate <file>...                     validate run records
   gumbo engines                                       which engines are installed and logged in
   gumbo lagniappe --engine ID --spec FILE [--diff FILE | --base REF] [--model M] [--min-remaining PCT]
-                  [--exclude GLOB]... [--task NAME]
+                  [--exclude GLOB]... [--task NAME] [--rulings FILE]...
                                                       scope-judge a spec, or a change against it;
                                                       --exclude leaves matching files out of the diff
                                                       ('*.snap' in any folder, testdata/ and all under it);
                                                       --task judges the change as building one task of the
                                                       spec, by task ID or by heading ("Milestone 2");
+                                                      --rulings gives the judge rulings made after the spec,
+                                                      which win over it (a later file over an earlier one);
                                                       exit 0 approve, 1 veto,
                                                       2 not started (budget below --min-remaining,
-                                                      --exclude left nothing to judge, or no such task),
+                                                      --exclude left nothing to judge, no such task,
+                                                      or a rulings file can't be read),
                                                       3 no verdict (the judge errored, timed out, was
                                                       denied an action or didn't answer with a verdict)
   gumbo dispatch --spec FILE --author ID --judge ID [--base REF] [--max-minutes 30] [--min-remaining PCT]
@@ -285,6 +288,19 @@ func runEngines() error {
 	return nil
 }
 
+// paths is a repeatable flag: each use adds one file, in the order given (REQ-RUL-003).
+type paths []string
+
+func (p *paths) String() string { return strings.Join(*p, ",") }
+
+func (p *paths) Set(v string) error {
+	if v == "" {
+		return fmt.Errorf("a path can't be empty")
+	}
+	*p = append(*p, v)
+	return nil
+}
+
 // globs is a repeatable flag: each use adds one glob (REQ-EXC-002).
 type globs []string
 
@@ -318,6 +334,8 @@ func runLagniappe(args []string, w io.Writer) (int, error) {
 	var exclude globs
 	fs.Var(&exclude, "exclude", "leave files matching this glob out of the judged diff (repeatable)")
 	taskName := fs.String("task", "", "the diff builds only this task of the spec: a task ID, or a heading's text or its start")
+	var rulingsPaths paths
+	fs.Var(&rulingsPaths, "rulings", "a file of rulings made after the spec, which win over it (repeatable; a later file wins over an earlier one)")
 	if err := fs.Parse(args); err != nil {
 		return 0, err
 	}
@@ -341,6 +359,16 @@ func runLagniappe(args []string, w io.Writer) (int, error) {
 	spec, err := os.ReadFile(*specPath)
 	if err != nil {
 		return 0, err
+	}
+	var rulings []lagniappe.Ruling
+	for _, p := range rulingsPaths {
+		text, err := os.ReadFile(p)
+		if err != nil {
+			// The judge isn't started (REQ-RUL-004).
+			fmt.Fprintf(w, "lagniappe: NOT STARTED: can't read rulings file %s: %v\n", filepath.ToSlash(p), err)
+			return 2, nil
+		}
+		rulings = append(rulings, lagniappe.Ruling{Path: filepath.ToSlash(p), Text: string(text)})
 	}
 	var task string
 	if *taskName != "" {
@@ -377,7 +405,7 @@ func runLagniappe(args []string, w io.Writer) (int, error) {
 	out := lagniappe.Judge(ctx, eng, eng.Describe(ctx), lagniappe.Input{
 		SpecPath: filepath.ToSlash(*specPath), Spec: string(spec), Diff: string(diff),
 		Dir: dir, Model: *model, Timeout: *timeout, MinRemaining: *minRemaining,
-		Exclude: exclude, Task: task,
+		Exclude: exclude, Task: task, Rulings: rulings,
 	})
 	if task != "" {
 		out.Record.Subject.Task = task // REQ-LGT-004
