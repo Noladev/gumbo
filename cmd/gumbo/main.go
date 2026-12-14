@@ -29,7 +29,7 @@ import (
 
 const version = "0.0.1"
 
-const usage = `gumbo: a software factory for small teams, on your subscriptions.
+const usage = `gumbo: a governed software micro-factory for solo builders and small teams, on your subscriptions.
 
 Usage:
   gumbo hook <guard> [--host claude-code|antigravity]   run a guardrail (reads the host's hook JSON on stdin)

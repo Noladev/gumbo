@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -295,5 +297,26 @@ func TestReadmeFactoryWording(t *testing.T) {
 		if s := strayFactories(ok); len(s) != 0 {
 			t.Errorf("%q was rejected: %q", ok, s)
 		}
+	}
+}
+
+// SPEC-gumbo-readme-micro SCN-003. Covers REQ-RMF-007, REQ-RMF-009.
+// gumbo run with no arguments prints usage, so usage's first line is the first line it prints.
+func TestUsageFirstLineSaysMicroFactory(t *testing.T) {
+	first, _, _ := strings.Cut(usage, "\n")
+	if want := "gumbo: a governed software micro-factory for solo builders and small teams, on your subscriptions."; first != want {
+		t.Errorf("gumbo's first usage line is %q, want %q", first, want)
+	}
+}
+
+// SPEC-gumbo-readme-micro SCN-003. Covers REQ-RMF-008, REQ-RMF-009.
+func TestCapabilitiesTitleSaysMicroFactory(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "docs", "CAPABILITIES.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, _, _ := strings.Cut(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n")
+	if want := "# What a software factory is expected to do, and what a micro-factory like Gumbo does on subscriptions"; first != want {
+		t.Errorf("docs/CAPABILITIES.md's title is %q, want %q", first, want)
 	}
 }
