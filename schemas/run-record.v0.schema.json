@@ -40,7 +40,20 @@
         "issue": { "type": "string" },
         "spec": { "type": "string" },
         "task": { "type": "string", "description": "The spec's task this run built, when built by task." },
-        "excluded": { "type": "array", "items": { "type": "string" }, "description": "Files of the diff that were left out of a review, as paths relative to the repository." }
+        "excluded": { "type": "array", "items": { "type": "string" }, "description": "Files of the diff that were left out of a review, as paths relative to the repository." },
+        "rulings": {
+          "type": "array",
+          "description": "Files of rulings made after the spec that the judge was given, in the order given.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "sha256"],
+            "properties": {
+              "path": { "type": "string" },
+              "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "SHA-256 of the file's contents, in hex." }
+            }
+          }
+        }
       }
     },
     "budget": {

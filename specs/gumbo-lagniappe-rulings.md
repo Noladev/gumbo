@@ -52,7 +52,7 @@ Then the first prompt holds a.md before b.md and says the later file wins, and t
 
 ## Tasks
 
-- [ ] **TASK-1**: Add repeatable `--rulings` to `gumbo lagniappe`, with the precedence rule in the prompt and the files in the run record. Covers: REQ-RUL-001, REQ-RUL-002, REQ-RUL-003, REQ-RUL-004, REQ-RUL-005, REQ-RUL-006
+- [x] **TASK-1**: Add repeatable `--rulings` to `gumbo lagniappe`, with the precedence rule in the prompt and the files in the run record. Covers: REQ-RUL-001, REQ-RUL-002, REQ-RUL-003, REQ-RUL-004, REQ-RUL-005, REQ-RUL-006
 
 ## Ruling
 

@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -399,4 +401,92 @@ func TestLagniappeTaskNotFound(t *testing.T) {
 	if s.ran {
 		t.Fatal("the judge ran")
 	}
+}
+
+// SPEC-gumbo-lagniappe-rulings SCN-001. Covers REQ-RUL-001, REQ-RUL-002, REQ-RUL-005.
+func TestLagniappeRulingsInPromptAndRecord(t *testing.T) {
+	dir := t.TempDir()
+	spec, diff, rulings, runs := filepath.Join(dir, "spec.md"), filepath.Join(dir, "change.diff"), filepath.Join(dir, "rulings.md"), filepath.Join(dir, "runs")
+	ruling := "The owner approved an export button.\n"
+	for file, body := range map[string]string{spec: "SPEC TEXT", diff: "+an export button", rulings: ruling} {
+		if err := os.WriteFile(file, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := approvingStub(t)
+	var out bytes.Buffer
+	code, err := runLagniappe([]string{"--engine", "antigravity", "--spec", spec, "--diff", diff, "--rulings", rulings, "--runs", runs}, &out)
+	if err != nil || code != 0 {
+		t.Fatalf("code %d, err %v, output:\n%s", code, err, out.String())
+	}
+	p := s.got.Prompt
+	block := "<rulings path=" + jsonString(filepath.ToSlash(rulings)) + ">\nThe owner approved an export button.\n</rulings>"
+	i, j := strings.Index(p, "</spec>"), strings.Index(p, block)
+	if i < 0 || j < i {
+		t.Fatalf("the rulings aren't after the spec:\n%s", p)
+	}
+	for _, want := range []string{"made after the spec", "Where a ruling and the spec disagree, the ruling wins", "a change a ruling allows is not scope creep"} {
+		if !strings.Contains(p, want) {
+			t.Fatalf("prompt lacks %q:\n%s", want, p)
+		}
+	}
+	if strings.Contains(p, "later one wins") {
+		t.Fatalf("one rulings file, yet the prompt orders files:\n%s", p)
+	}
+	rec := lagniappeRecord(t, runs)
+	sum := sha256Hex(ruling)
+	if len(rec.Subject.Rulings) != 1 || rec.Subject.Rulings[0].Path != filepath.ToSlash(rulings) || rec.Subject.Rulings[0].SHA256 != sum {
+		t.Fatalf("run record rulings %+v, want %s with %s", rec.Subject.Rulings, rulings, sum)
+	}
+
+	// Without --rulings, nothing about rulings.
+	if _, err := runLagniappe([]string{"--engine", "antigravity", "--spec", spec, "--diff", diff, "--runs", filepath.Join(dir, "runs2")}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(s.got.Prompt, "<rulings") || strings.Contains(s.got.Prompt, "the ruling wins") {
+		t.Fatalf("a prompt without --rulings mentions rulings:\n%s", s.got.Prompt)
+	}
+}
+
+// SPEC-gumbo-lagniappe-rulings SCN-002. Covers REQ-RUL-003, REQ-RUL-004, REQ-RUL-006.
+func TestLagniappeRulingsOrderAndMissing(t *testing.T) {
+	dir := t.TempDir()
+	spec, a, b, runs := filepath.Join(dir, "spec.md"), filepath.Join(dir, "a.md"), filepath.Join(dir, "b.md"), filepath.Join(dir, "runs")
+	for file, body := range map[string]string{spec: "a spec", a: "RULING A", b: "RULING B"} {
+		if err := os.WriteFile(file, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := approvingStub(t)
+	var out bytes.Buffer
+	code, err := runLagniappe([]string{"--engine", "antigravity", "--spec", spec, "--rulings", a, "--rulings", b, "--runs", runs}, &out)
+	if err != nil || code != 0 {
+		t.Fatalf("code %d, err %v, output:\n%s", code, err, out.String())
+	}
+	p := s.got.Prompt
+	if ia, ib := strings.Index(p, "RULING A"), strings.Index(p, "RULING B"); ia < 0 || ib < ia {
+		t.Fatalf("a.md isn't before b.md:\n%s", p)
+	}
+	if !strings.Contains(p, "Where two rulings files disagree, the later one wins") {
+		t.Fatalf("the prompt doesn't say the later file wins:\n%s", p)
+	}
+	if rec := lagniappeRecord(t, runs); len(rec.Subject.Rulings) != 2 || rec.Subject.Rulings[0].Path != filepath.ToSlash(a) || rec.Subject.Rulings[1].Path != filepath.ToSlash(b) {
+		t.Fatalf("run record rulings %+v", rec.Subject.Rulings)
+	}
+
+	s.ran = false
+	out.Reset()
+	missing := filepath.Join(dir, "missing.md")
+	code, err = runLagniappe([]string{"--engine", "antigravity", "--spec", spec, "--rulings", a, "--rulings", missing, "--runs", filepath.Join(dir, "runs2")}, &out)
+	if err != nil || code != 2 || !strings.Contains(out.String(), "missing.md") || !strings.Contains(out.String(), "NOT STARTED") {
+		t.Fatalf("code %d, err %v, output:\n%s", code, err, out.String())
+	}
+	if s.ran {
+		t.Fatal("the judge ran")
+	}
+}
+
+func sha256Hex(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
 }

@@ -51,6 +51,14 @@ type Subject struct {
 	Task  string `json:"task,omitempty"` // the spec's task, when built by task
 	// Excluded lists the files of a diff that were left out of a review.
 	Excluded []string `json:"excluded,omitempty"`
+	// Rulings lists the rulings files a judge was given beside the spec, in the order given.
+	Rulings []RulingsFile `json:"rulings,omitempty"`
+}
+
+// RulingsFile is one file of rulings made after the spec, and the SHA-256 of its contents.
+type RulingsFile struct {
+	Path   string `json:"path"`
+	SHA256 string `json:"sha256"`
 }
 
 type Budget struct {
