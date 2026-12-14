@@ -66,8 +66,12 @@ Usage:
                                                       2 not started
   gumbo setup [--apply]                               plan the gumbo ruleset on the default branch: no deletion
                                                       or force push, a reviewed pull request, linear history,
-                                                      passing checks; --apply makes each change; never loosens
-                                                      a stricter rule; exit 0 ok, 1 the forge refused a change
+                                                      passing checks; and safe settings: merged branches deleted,
+                                                      no merge commits, read-only workflow tokens, Dependabot
+                                                      alerts and security updates, and on a public repository
+                                                      secret scanning, push protection and private reporting;
+                                                      --apply makes each change; never loosens a stricter rule
+                                                      or setting; exit 0 ok, 1 the forge refused a change
   gumbo history [--out FILE]                        a Markdown page of every dispatch pull request and its
                                                       outcome, from the forge only; --out writes it to FILE
   gumbo statusline                                    Claude Code status line that records its allowance
@@ -494,8 +498,8 @@ func runHistory(args []string, w io.Writer) error {
 	return history.Run(context.Background(), history.Config{Repo: dir, Forge: history.GitHub{}, Out: *out, W: w})
 }
 
-// runSetup plans the gumbo ruleset for the current repository, or with --apply makes it
-// (SPEC-gumbo-setup). Exit 0 planned or made, 1 the forge refused a change.
+// runSetup plans the gumbo ruleset and safe settings for the current repository, or with
+// --apply makes them (SPEC-gumbo-setup, SPEC-gumbo-setup-settings). Exit 0 planned or made, 1 the forge refused a change.
 func runSetup(args []string, w io.Writer) (int, error) {
 	fs := flag.NewFlagSet("setup", flag.ContinueOnError)
 	apply := fs.Bool("apply", false, "make the planned changes (without it, setup only prints them)")

@@ -19,6 +19,15 @@ type fakeForge struct {
 	refuse   int // refuse the nth save (1-based); 0 refuses none
 	saves    int
 	nextID   int
+	settings Settings
+	changed  []Setting // setting changes made, in order
+}
+
+func (f *fakeForge) Settings(context.Context, string) (Settings, error) { return f.settings, nil }
+func (f *fakeForge) ChangeSetting(_ context.Context, _ string, k Setting) error {
+	f.changed = append(f.changed, k)
+	f.settings.Apply(k)
+	return nil
 }
 
 func (f *fakeForge) Repo(context.Context, string) (Repo, error)        { return f.repo, nil }
@@ -233,7 +242,9 @@ func TestSetupKeepsStricterRulesAndStopsWhenRefused(t *testing.T) {
 // SPEC-gumbo-setup SCN-004.
 // covers REQ-SET-010, REQ-SET-012
 func TestSetupWhatCantBeSetYet(t *testing.T) {
-	private := &fakeForge{repo: Repo{Name: "example/secret", Private: true, DefaultBranch: "main"}, writers: []string{"ana"}}
+	private := &fakeForge{repo: Repo{Name: "example/secret", Private: true, DefaultBranch: "main"}, writers: []string{"ana"},
+		settings: Settings{DeleteBranchOnMerge: true, AllowSquashMerge: true, WorkflowPermissions: "read",
+			DependabotAlerts: true, SecurityUpdates: true}}
 	for _, apply := range []bool{false, true} {
 		out, code := run(t, private, apply)
 		if code != 0 || private.saves != 0 {
