@@ -20,6 +20,9 @@ Windows. Other engines come later (see [ENGINES.md](ENGINES.md)).
 - **Checks away from your credentials.** Each check gets a home folder of its own and no
   credential variables, so tests the author wrote don't find your SSH keys, GitHub login or cloud
   credentials where tools look for them. Not a sandbox; the cheap step that works everywhere.
+- **Check lines with quotes on Windows.** Go escapes a check line's inner quotes in a way
+  `cmd.exe` doesn't read, so `dir /b "C:\path"` or `go test -run "A|B"` fails under Gumbo while
+  the same line works in `cmd` itself. Found while testing the separate check environment.
 - **A recording and prebuilt binaries**, so trying Gumbo doesn't need Go installed.
 - **Contributor docs:** CONTRIBUTING, a code of conduct, and a page on how Gumbo stays within each
   vendor's subscription terms.
@@ -38,10 +41,24 @@ Windows. Other engines come later (see [ENGINES.md](ENGINES.md)).
   codes passed through, a wrapper's own failure told apart from a failing check, and a refusal to
   run when a required wrapper fails. No agent's own sandbox covers the checks, because Gumbo runs
   them after the agent exits, so this is the layer that matters most.
+- **The author's runs of the checks, hardened too.** During its turn the author runs the check
+  commands itself, in its own environment. Allowing it `gumbo checks --run` instead of the raw
+  commands sends every run of the checks through the same separate environment, and later the
+  same wrapper, on every platform.
+- **A guard on git hooks and config.** A linked worktree shares the main repository's hooks, and
+  Gumbo's own commits run them, so check code that writes a hook would run again later. Fail the
+  attempt when hooks or git config changed across it.
+- **Confirm the author's reads stay in the worktree.** Its file-reading tool isn't limited by path
+  today; a harmless headless probe settles whether Claude Code confines it, and if not, scope it.
+- **`GOTOOLCHAIN=local` in checks**, so a check never downloads a Go toolchain.
 - **The agents' own sandboxes, turned on.** Claude Code's sandbox settings passed per run where the
   platform has it (macOS, Linux and WSL2; not native Windows), and Antigravity's `--sandbox`, with
-  each run record saying what isolation was actually in force, since a sandbox that can't start
-  may do nothing silently.
+  each run record saying what isolation was actually in force for the author, the judge and the
+  checks, since a sandbox that can't start may do nothing silently. Antigravity already takes
+  per-run settings from Gumbo, so its sandbox is likely a few more keys in that payload.
+- **`gumbo doctor`**, which probes whether a configured wrapper really blocks: writing outside the
+  worktree, reading the home folder, opening a connection. Wrapper recipes for each runtime are a
+  good first contribution, kept as documented examples rather than code in Gumbo.
 
 ## Then: fit a team's own process
 
@@ -71,6 +88,13 @@ Windows. Other engines come later (see [ENGINES.md](ENGINES.md)).
 - Scheduled recipes within quota windows (entropy sweeps, doc gardening).
 - Optional team sync of run records to MongoDB.
 - Graduating mature primitives to their own repos.
+
+## Writing
+
+Each piece waits for the work it describes: why a coding agent's sandbox doesn't cover the tests a
+factory runs after it (with the check wrapper); stopping agents from adding what nobody asked for
+(with the first holdout catch); a field guide to running Claude Code and Antigravity headless (from
+[ENGINES.md](ENGINES.md)); and the cheaper-model experiment's results.
 
 ## How we got here
 
