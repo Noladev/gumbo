@@ -13,6 +13,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -34,7 +36,7 @@ type Input struct {
 	Spec     string // the spec's text
 	Diff     string // optional: judge this change against the spec
 	Task     string // optional: the diff builds only this task of the spec
-	Dir      string // the workspace the judge may read
+	Dir      string // the workspace being judged: the diff's changed files are read from it
 	Model    string
 	Timeout  time.Duration
 	// MinRemaining, when above 0, refuses to start if any allowance window the engine reports
@@ -114,9 +116,50 @@ func Prompt(in Input) string {
 	}
 	if in.Diff != "" {
 		fmt.Fprintf(&b, "\n<diff>\n%s\n</diff>\n", strings.TrimSpace(in.Diff))
+		writeFiles(&b, in.Dir, in.Diff)
+		b.WriteString("\nYou can't run commands. The spec, the diff and the files given above are what you have " +
+			"to judge with.\n")
 	}
 	b.WriteString("\nAnswer only with the JSON verdict.")
 	return b.String()
+}
+
+// writeFiles puts the full text of each file the diff adds or changes, as it stands in dir,
+// under its new path, and names a binary file instead of including it (REQ-JCX-001,
+// REQ-JCX-002). The diff has already lost the files --exclude leaves out, so they are neither
+// included nor named (REQ-JCX-003). A deleted file has no new path: the diff shows it whole.
+func writeFiles(b *strings.Builder, dir, diff string) {
+	seen := map[string]bool{}
+	for _, s := range splitDiff(diff) {
+		if !s.file || s.new == "" || seen[s.new] {
+			continue
+		}
+		seen[s.new] = true
+		if binary(s.text) {
+			fmt.Fprintf(b, "\n<file path=%q binary=\"true\"/>\n", s.new)
+			continue
+		}
+		rel := filepath.FromSlash(s.new)
+		if !filepath.IsLocal(rel) {
+			continue // a path outside the workspace isn't read
+		}
+		data, err := os.ReadFile(filepath.Join(dir, rel))
+		if err != nil {
+			fmt.Fprintf(b, "\n<file path=%q unreadable=\"true\"/>\n", s.new)
+			continue
+		}
+		fmt.Fprintf(b, "\n<file path=%q>\n%s\n</file>\n", s.new, strings.TrimRight(string(data), "\r\n"))
+	}
+}
+
+// binary reports whether a file's section of a diff marks the file as binary.
+func binary(section string) bool {
+	for _, l := range strings.Split(section, "\n") {
+		if strings.HasPrefix(l, "Binary files ") || strings.HasPrefix(l, "GIT binary patch") {
+			return true
+		}
+	}
+	return false
 }
 
 type verdict struct {
