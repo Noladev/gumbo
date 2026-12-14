@@ -85,6 +85,11 @@ func TestIsolatedEnv(t *testing.T) {
 	if n != 1 {
 		t.Errorf("APPDATA appears %d times: %q", n, win)
 	}
+	// A share's volume is the server and share.
+	unc := envMap(IsolatedEnv(in, `\\host\share\tmp\gumbo-home-1`, "windows", nil))
+	if unc["HOMEDRIVE"] != `\\host\share` || unc["HOMEPATH"] != `\tmp\gumbo-home-1` {
+		t.Errorf("share: HOMEDRIVE %q HOMEPATH %q", unc["HOMEDRIVE"], unc["HOMEPATH"])
+	}
 	// Without Go, the person's Go variables aren't invented, and a stale one is left alone.
 	if wm["GOCACHE"] != "/old" || wm["GOPATH"] != "" {
 		t.Errorf("without go: GOCACHE %q, GOPATH %q", wm["GOCACHE"], wm["GOPATH"])
@@ -142,7 +147,9 @@ func TestDispatchChecksSeparateHome(t *testing.T) {
 		t.Setenv(k, v)
 	}
 	tmp := tempHere(t)
-	check := shell("env; echo LIST; ls -A $HOME; echo END", "set & echo LIST & dir /b /a %USERPROFILE% 2>nul & echo END")
+	// Markers no variable name holds: runners have variables whose names contain LIST.
+	check := shell("env; echo GUMBO-HOME-LIST; ls -A $HOME; echo GUMBO-HOME-END",
+		"set & echo GUMBO-HOME-LIST & dir /b /a %USERPROFILE% 2>nul & echo GUMBO-HOME-END")
 	write(t, filepath.Join(dir, ".gumbo", "checks"), check+"\n")
 	run(t, dir, "git", "add", "-A")
 	run(t, dir, "git", "commit", "-q", "-m", "checks")
@@ -152,11 +159,11 @@ func TestDispatchChecksSeparateHome(t *testing.T) {
 		t.Fatalf("attempts %+v", r.Attempts)
 	}
 	out := r.Attempts[0].Outputs[0]
-	list, end := strings.Index(out, "LIST"), strings.LastIndex(out, "END")
+	list, end := strings.Index(out, "GUMBO-HOME-LIST"), strings.LastIndex(out, "GUMBO-HOME-END")
 	if list < 0 || end < list {
 		t.Fatalf("output:\n%s", out)
 	}
-	if listed := strings.TrimSpace(out[list+len("LIST") : end]); listed != "" {
+	if listed := strings.TrimSpace(out[list+len("GUMBO-HOME-LIST") : end]); listed != "" {
 		t.Errorf("the check's home folder isn't empty: %q", listed)
 	}
 	env := envMap(strings.Split(out[:list], "\n"))

@@ -5,7 +5,6 @@ import (
 	"context"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -70,7 +69,7 @@ func IsolatedEnv(env []string, home, goos string, goEnv map[string]string) []str
 	set := map[string]string{"HOME": home} // REQ-CEN-001
 	if goos == "windows" {
 		set["USERPROFILE"], set["APPDATA"], set["LOCALAPPDATA"] = home, home, home
-		vol := filepath.VolumeName(home)
+		vol := windowsVolume(home)
 		set["HOMEDRIVE"], set["HOMEPATH"] = vol, strings.TrimPrefix(home, vol) // REQ-CEN-008
 	}
 	for _, k := range goVars {
@@ -92,6 +91,28 @@ func IsolatedEnv(env []string, home, goos string, goEnv map[string]string) []str
 		}
 	}
 	return out
+}
+
+// windowsVolume is the drive (C:) or share (\\server\share) a Windows path starts with. Unlike
+// filepath.VolumeName it reads Windows paths on any platform, so IsolatedEnv stays testable.
+func windowsVolume(p string) string {
+	if len(p) >= 2 && p[1] == ':' && ('a' <= p[0]|0x20 && p[0]|0x20 <= 'z') {
+		return p[:2]
+	}
+	sep := func(c byte) bool { return c == '\\' || c == '/' }
+	if len(p) < 3 || !sep(p[0]) || !sep(p[1]) {
+		return ""
+	}
+	// \\server\share: the volume runs to the separator after the share.
+	seps := 0
+	for i := 2; i < len(p); i++ {
+		if sep(p[i]) {
+			if seps++; seps == 2 {
+				return p[:i]
+			}
+		}
+	}
+	return p
 }
 
 // personGoEnv is what `go env` reports for the person, or nothing when Go isn't installed.
@@ -134,14 +155,38 @@ func checkEnv(ctx context.Context, realHome bool) ([]string, func(), error) {
 }
 
 // removeHome removes a check's home folder. On Windows a file a process still holds open can't be
-// removed, and a tool a check ran may leave a helper behind for a moment (Go's telemetry does), so
-// it tries again until patience runs out.
+// removed, and a tool a check ran may leave a helper behind for a moment that writes into the home
+// folder after the check ends (Go's telemetry does), making it again. So when the check left
+// anything in the folder, removeHome watches for it to come back for a while after removing it,
+// and removes it again, until patience runs out.
 func removeHome(home string, patience time.Duration) {
 	deadline := time.Now().Add(patience)
+	entries, _ := os.ReadDir(home)
+	settle := time.Duration(0)
+	if len(entries) > 0 {
+		settle = 2 * time.Second
+	}
 	for wait := 50 * time.Millisecond; ; wait *= 2 {
-		if os.RemoveAll(home) == nil || time.Now().After(deadline) {
+		if os.RemoveAll(home) == nil && gone(home, min(settle, time.Until(deadline))) {
+			return
+		}
+		if time.Now().After(deadline) {
 			return
 		}
 		time.Sleep(min(wait, time.Second))
+	}
+}
+
+// gone reports whether home stays absent for the settle time.
+func gone(home string, settle time.Duration) bool {
+	end := time.Now().Add(settle)
+	for {
+		if _, err := os.Lstat(home); err == nil {
+			return false
+		}
+		if !time.Now().Before(end) {
+			return true
+		}
+		time.Sleep(min(100*time.Millisecond, time.Until(end)))
 	}
 }
