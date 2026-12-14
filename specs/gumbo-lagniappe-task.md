@@ -60,7 +60,7 @@ Then the first exits 2 saying `Milestone 9` wasn't found, the second is a usage 
 
 ## Tasks
 
-- [ ] **TASK-1**: Add `--task` to `gumbo lagniappe`, finding the task by ID or heading. Covers: REQ-LGT-001, REQ-LGT-002, REQ-LGT-003, REQ-LGT-004, REQ-LGT-005
+- [x] **TASK-1**: Add `--task` to `gumbo lagniappe`, finding the task by ID or heading. Covers: REQ-LGT-001, REQ-LGT-002, REQ-LGT-003, REQ-LGT-004, REQ-LGT-005
 
 ## Ruling
 
