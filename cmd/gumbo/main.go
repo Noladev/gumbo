@@ -17,6 +17,7 @@ import (
 
 	"github.com/Noladev/gumbo/internal/dispatch"
 	"github.com/Noladev/gumbo/internal/engine"
+	"github.com/Noladev/gumbo/internal/history"
 	"github.com/Noladev/gumbo/internal/hook"
 	"github.com/Noladev/gumbo/internal/intake"
 	"github.com/Noladev/gumbo/internal/lagniappe"
@@ -60,6 +61,8 @@ Usage:
                                                       dispatch the oldest approved issue naming a spec, with --pr,
                                                       and report back on it; exit 0 ok, 1 an issue failed,
                                                       2 not started
+  gumbo history [--out FILE]                          a Markdown page of every dispatch pull request and its
+                                                      outcome, from the forge only; --out writes it to FILE
   gumbo statusline                                    Claude Code status line that records its allowance
   gumbo budget                                        remaining allowance per engine, pool and window
   gumbo ledger [--runs DIR] [--since 168h]            what runs cost, per engine and per spec
@@ -91,6 +94,8 @@ func main() {
 		if err == nil {
 			os.Exit(code)
 		}
+	case "history":
+		err = runHistory(os.Args[2:], os.Stdout)
 	case "statusline":
 		err = runStatusLine(os.Stdin, os.Stdout)
 	case "hook":
@@ -439,6 +444,24 @@ func runLedger(args []string, w io.Writer) error {
 	}
 	l.Print(w)
 	return nil
+}
+
+// runHistory prints, or writes with --out, the page of dispatch pull requests
+// (SPEC-gumbo-history). It asks the forge only; it never reads run records (REQ-HIS-010).
+func runHistory(args []string, w io.Writer) error {
+	fs := flag.NewFlagSet("history", flag.ContinueOnError)
+	out := fs.String("out", "", "write the page to this file and print only its path")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("history: unexpected argument %q", fs.Arg(0))
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	return history.Run(context.Background(), history.Config{Repo: dir, Forge: history.GitHub{}, Out: *out, W: w})
 }
 
 // runStatusLine is Claude Code's status line command (REQ-BUD-006). It always prints a line;

@@ -16,6 +16,8 @@ for the engine and platform rules, [docs/ROADMAP.md](docs/ROADMAP.md) for what's
   (run records go to `.gumbo/runs/`, which is git-ignored: they hold usage numbers)
 - Remaining allowance per engine: `go run ./cmd/gumbo budget`
 - What runs cost, per engine and spec: `go run ./cmd/gumbo ledger --since 168h`
+- A public page of every dispatch pull request and its outcome, from the forge only:
+  `go run ./cmd/gumbo history --out docs/RUNS.md`
 - Build a spec on a fresh branch (checks from `.gumbo/checks`, review by the other engine):
   `go run ./cmd/gumbo dispatch --spec <file> --author claude-code --judge antigravity`
   (task by task when `.gumbo/tasks` names a tasks command, such as `roux tasks`)
@@ -28,7 +30,7 @@ for the engine and platform rules, [docs/ROADMAP.md](docs/ROADMAP.md) for what's
 ## Layout
 
 - `cmd/gumbo/`: the `gumbo` CLI.
-- `internal/`: packages behind the CLI (`dispatch`, `engine`, `hook`, `intake`, `lagniappe`, `ledger`, `pack`, `record`).
+- `internal/`: packages behind the CLI (`dispatch`, `engine`, `history`, `hook`, `intake`, `lagniappe`, `ledger`, `pack`, `record`).
 - `specs/`: Gumbo's own specs, in Roux's format. Tests name the requirements they cover.
 - `plugin/`: **the one source** for the Gumbo plugin (manifest, skills, hook definitions).
 - `plugins/gumbo/`: **generated** plugin for Claude Code and Antigravity. Never edit by hand; edit

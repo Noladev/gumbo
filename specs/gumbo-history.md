@@ -66,7 +66,7 @@ Then the page is in `docs/RUNS.md` and the command prints only that path
 
 ## Tasks
 
-- [ ] **TASK-1**: Add `gumbo history`, reading dispatch pull requests from the forge into a Markdown page. Covers: REQ-HIS-001, REQ-HIS-002, REQ-HIS-003, REQ-HIS-004, REQ-HIS-005, REQ-HIS-006, REQ-HIS-007, REQ-HIS-008, REQ-HIS-009, REQ-HIS-010
+- [x] **TASK-1**: Add `gumbo history`, reading dispatch pull requests from the forge into a Markdown page. Covers: REQ-HIS-001, REQ-HIS-002, REQ-HIS-003, REQ-HIS-004, REQ-HIS-005, REQ-HIS-006, REQ-HIS-007, REQ-HIS-008, REQ-HIS-009, REQ-HIS-010
 
 ## Ruling
 
