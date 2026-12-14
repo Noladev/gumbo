@@ -326,3 +326,77 @@ func jsonString(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
 }
+
+// SPEC-gumbo-lagniappe-task SCN-001. Covers REQ-LGT-001, REQ-LGT-004.
+func TestLagniappeTaskByID(t *testing.T) {
+	dir := t.TempDir()
+	spec, diff, runs := filepath.Join(dir, "spec.md"), filepath.Join(dir, "change.diff"), filepath.Join(dir, "runs")
+	text := "# A spec\n\n## Tasks\n\n- [ ] **TASK-1**: Import the file. Covers: REQ-1\n- [ ] **TASK-2**: Export the file. Covers: REQ-2\n"
+	for file, body := range map[string]string{spec: text, diff: "+a line"} {
+		if err := os.WriteFile(file, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := approvingStub(t)
+	var out bytes.Buffer
+	code, err := runLagniappe([]string{"--engine", "antigravity", "--spec", spec, "--diff", diff, "--task", "TASK-1", "--runs", runs}, &out)
+	if err != nil || code != 0 {
+		t.Fatalf("code %d, err %v, output:\n%s", code, err, out.String())
+	}
+	line := "- [ ] **TASK-1**: Import the file. Covers: REQ-1"
+	if !strings.Contains(s.got.Prompt, "<task>\n"+line+"\n</task>") {
+		t.Fatalf("the prompt doesn't give TASK-1's line as the task:\n%s", s.got.Prompt)
+	}
+	if rec := lagniappeRecord(t, runs); rec.Subject.Task != line {
+		t.Fatalf("run record task %q, want %q", rec.Subject.Task, line)
+	}
+}
+
+// SPEC-gumbo-lagniappe-task SCN-002. Covers REQ-LGT-002.
+func TestLagniappeTaskByHeading(t *testing.T) {
+	dir := t.TempDir()
+	spec, diff := filepath.Join(dir, "spec.md"), filepath.Join(dir, "change.diff")
+	text := "# Plan\n\n### Milestone 1: Import\n\nRead CSV files.\n\n### Milestone 2: Export\n\nWrite JSON files.\n\n## Notes\n\nNothing more.\n"
+	for file, body := range map[string]string{spec: text, diff: "+a line"} {
+		if err := os.WriteFile(file, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := approvingStub(t)
+	var out bytes.Buffer
+	code, err := runLagniappe([]string{"--engine", "antigravity", "--spec", spec, "--diff", diff, "--task", "Milestone 2", "--runs", filepath.Join(dir, "runs")}, &out)
+	if err != nil || code != 0 {
+		t.Fatalf("code %d, err %v, output:\n%s", code, err, out.String())
+	}
+	if !strings.Contains(s.got.Prompt, "<task>\n### Milestone 2: Export\n\nWrite JSON files.\n</task>") {
+		t.Fatalf("the prompt doesn't give the Milestone 2 section as the task:\n%s", s.got.Prompt)
+	}
+	task := s.got.Prompt[strings.Index(s.got.Prompt, "<task>"):strings.Index(s.got.Prompt, "</task>")]
+	if strings.Contains(task, "Milestone 1") || strings.Contains(task, "Nothing more") {
+		t.Fatalf("the task holds more than the Milestone 2 section:\n%s", task)
+	}
+}
+
+// SPEC-gumbo-lagniappe-task SCN-003. Covers REQ-LGT-003, REQ-LGT-005.
+func TestLagniappeTaskNotFound(t *testing.T) {
+	dir := t.TempDir()
+	spec, diff, runs := filepath.Join(dir, "spec.md"), filepath.Join(dir, "change.diff"), filepath.Join(dir, "runs")
+	text := "# Plan\n\n### Milestone 1: Import\n\nRead CSV files.\n\n## Tasks\n\n- [ ] **TASK-1**: Import.\n"
+	for file, body := range map[string]string{spec: text, diff: "+a line"} {
+		if err := os.WriteFile(file, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := approvingStub(t)
+	var out bytes.Buffer
+	code, err := runLagniappe([]string{"--engine", "antigravity", "--spec", spec, "--diff", diff, "--task", "Milestone 9", "--runs", runs}, &out)
+	if err != nil || code != 2 || !strings.Contains(out.String(), `"Milestone 9" wasn't found`) {
+		t.Fatalf("code %d, err %v, output:\n%s", code, err, out.String())
+	}
+	if _, err := runLagniappe([]string{"--engine", "antigravity", "--spec", spec, "--task", "TASK-1", "--runs", runs}, &out); err == nil || !strings.Contains(err.Error(), "--task") {
+		t.Fatalf("--task without a diff wasn't a usage error: %v", err)
+	}
+	if s.ran {
+		t.Fatal("the judge ran")
+	}
+}

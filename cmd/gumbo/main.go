@@ -37,13 +37,15 @@ Usage:
   gumbo record validate <file>...                     validate run records
   gumbo engines                                       which engines are installed and logged in
   gumbo lagniappe --engine ID --spec FILE [--diff FILE | --base REF] [--model M] [--min-remaining PCT]
-                  [--exclude GLOB]...
+                  [--exclude GLOB]... [--task NAME]
                                                       scope-judge a spec, or a change against it;
                                                       --exclude leaves matching files out of the diff
                                                       ('*.snap' in any folder, testdata/ and all under it);
+                                                      --task judges the change as building one task of the
+                                                      spec, by task ID or by heading ("Milestone 2");
                                                       exit 0 approve, 1 veto,
-                                                      2 not started (budget below --min-remaining, or
-                                                      --exclude left nothing to judge),
+                                                      2 not started (budget below --min-remaining,
+                                                      --exclude left nothing to judge, or no such task),
                                                       3 no verdict (the judge errored, timed out, was
                                                       denied an action or didn't answer with a verdict)
   gumbo dispatch --spec FILE --author ID --judge ID [--base REF] [--max-minutes 30] [--min-remaining PCT]
@@ -304,6 +306,7 @@ func runLagniappe(args []string, w io.Writer) (int, error) {
 	minRemaining := fs.Float64("min-remaining", 0, "don't start if any allowance window has less than this percentage left")
 	var exclude globs
 	fs.Var(&exclude, "exclude", "leave files matching this glob out of the judged diff (repeatable)")
+	taskName := fs.String("task", "", "the diff builds only this task of the spec: a task ID, or a heading's text or its start")
 	if err := fs.Parse(args); err != nil {
 		return 0, err
 	}
@@ -312,6 +315,10 @@ func runLagniappe(args []string, w io.Writer) (int, error) {
 	}
 	if len(exclude) > 0 && *diffPath == "" && *base == "" {
 		return 0, fmt.Errorf("lagniappe: --exclude needs a diff to filter; give --diff or --base")
+	}
+	if *taskName != "" && *diffPath == "" && *base == "" {
+		// A task narrows a judged change, not a spec review (REQ-LGT-005).
+		return 0, fmt.Errorf("lagniappe: --task needs a change to judge; give --diff or --base")
 	}
 	if *minRemaining < 0 || *minRemaining > 100 {
 		return 0, fmt.Errorf("lagniappe: --min-remaining must be between 0 and 100")
@@ -323,6 +330,15 @@ func runLagniappe(args []string, w io.Writer) (int, error) {
 	spec, err := os.ReadFile(*specPath)
 	if err != nil {
 		return 0, err
+	}
+	var task string
+	if *taskName != "" {
+		var ok bool
+		if task, ok = lagniappe.FindTask(string(spec), *taskName); !ok {
+			// The judge isn't started (REQ-LGT-003).
+			fmt.Fprintf(w, "lagniappe: NOT STARTED: %q wasn't found in %s, as a task ID or a heading\n", *taskName, filepath.ToSlash(*specPath))
+			return 2, nil
+		}
 	}
 	var diff []byte
 	switch {
@@ -350,8 +366,11 @@ func runLagniappe(args []string, w io.Writer) (int, error) {
 	out := lagniappe.Judge(ctx, eng, eng.Describe(ctx), lagniappe.Input{
 		SpecPath: filepath.ToSlash(*specPath), Spec: string(spec), Diff: string(diff),
 		Dir: dir, Model: *model, Timeout: *timeout, MinRemaining: *minRemaining,
-		Exclude: exclude,
+		Exclude: exclude, Task: task,
 	})
+	if task != "" {
+		out.Record.Subject.Task = task // REQ-LGT-004
+	}
 
 	for _, n := range out.Notices {
 		fmt.Fprintln(w, "note:", n)
