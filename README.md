@@ -1,6 +1,6 @@
 # Gumbo
 
-**A production-grade software factory for small teams, built on the coding-agent subscriptions you
+**A software factory for small teams, built on the coding-agent subscriptions you
 already pay for.**
 
 Software factories route approved work through coding agents, independent checks and evidence-based
@@ -32,24 +32,30 @@ into a factory.
 
 Lowercase names are working names. The CLI for Roux is `roux`.
 
-## What "production-grade" means here
+## What works today
 
-Not volume. Controls:
+A factory is measured by its controls, not its volume. These are the controls Gumbo aims for, and
+which of them run today. Every `works` row names the `gumbo` command or flag that provides it, and a
+test fails if `gumbo`'s usage stops listing it.
 
-- **Every run leaves a record**: what was asked, what ran, what it cost in quota, what the checks
-  and the judge said.
-- **Nothing starts from a stranger's text.** Agents only act on work a maintainer approved.
-- **Passing means something**: deterministic checks, a cross-family judge, and holdout tests the
-  agent can't read.
-- **Risk tiers**: docs and tests can fast-track on clean evidence; auth, data, schema and CI changes
-  need a human.
-- **No secrets in the agent's environment.**
+| Control | Status | Command |
+|---|---|---|
+| Every run leaves a record: what was asked, what ran, its quota cost, what the checks and the judge said | works | `gumbo ledger` |
+| Agents only act on work a maintainer approved | works | `gumbo intake` |
+| Deterministic checks, locked so the author can't change what it is measured by | works | `gumbo checks` |
+| A judge from a different model family from the author | works | `gumbo lagniappe` |
+| Quota awareness: don't start a run when an allowance window is nearly spent | works | `--min-remaining` |
+| Holdout tests the agent can't read | planned | - |
+| Risk tiers: docs and tests fast-track on clean evidence; auth, data, schema and CI changes need a human | planned | - |
+| Secrets kept out of the agent's environment | planned | - |
 
 ## What "on your subscriptions" means here
 
 - **Deterministic first.** Every step that can be a script is one, because scripts cost no quota.
-- **Quota-aware.** Gumbo knows how much of each window is left and backs off before it gets in
-  the way of your own work.
+- **Quota-aware.** Gumbo reads how much of each allowance window is left. Given
+  `--min-remaining PCT`, `gumbo lagniappe`, `gumbo dispatch` and `gumbo intake` are guarded: they
+  won't start a run when a reported allowance window has less than that percentage left. A run
+  already going is not paused.
 - **Cross-family by design.** The judge runs on a different model family from the author, which
   is better review *and* spreads load across subscriptions.
 - **Within the terms.** Each person runs on their own login. The official CLIs run unmodified.
