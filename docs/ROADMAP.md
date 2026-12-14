@@ -1,13 +1,83 @@
-# Roadmap: dogfood first
+# Roadmap
 
-Ordering rule: **build whatever lets us use Gumbo on our own work soonest.** The first real use is
-spec work: writing and checking specs with Roux, from either Claude Code or Antigravity. Every
-milestone ends with us using it, not just with it existing.
+Gumbo is a light micro-factory for solo builders and small teams (1–10): people approve the work
+and merge the result, and Gumbo runs the bounded build, the locked checks and a cross-family review
+in between, on the subscriptions they already pay for. Since its dispatcher worked, Gumbo builds
+itself: each change below goes spec, then an approved issue, then `gumbo intake`, and its pull
+request carries the evidence. [Factory runs](RUNS.md), made by `gumbo history`, lists every dispatch that opened a pull
+request, vetoes and failed CI included.
 
-Each milestone is proven on both engines we hold today (Claude Code, Antigravity). Other engines
-come later (see [ENGINES.md](ENGINES.md)).
+Ordering rule: **credibility first.** Do what makes a sceptical reader's checks come out true,
+then what makes the factory's verdicts more trustworthy, then what fits it to a team's own process.
 
-## M0. Mise en place (the kitchen setup)
+Every item works on both engines we hold today (Claude Code, Antigravity) and on macOS, Linux and
+Windows. Other engines come later (see [ENGINES.md](ENGINES.md)).
+
+## Now: ready to show
+
+- **Say what Gumbo is, and what it runs as.** The micro-factory positioning in the README and the
+  plugin, and a plain account of what runs on your machine and as whom.
+- **Checks away from your credentials.** Each check gets a home folder of its own and no
+  credential variables, so tests the author wrote don't find your SSH keys, GitHub login or cloud
+  credentials where tools look for them. Not a sandbox; the cheap step that works everywhere.
+- **A recording and prebuilt binaries**, so trying Gumbo doesn't need Go installed.
+- **Contributor docs:** CONTRIBUTING, a code of conduct, and a page on how Gumbo stays within each
+  vendor's subscription terms.
+
+## Next: verdicts you can trust
+
+- **Holdout tests** the author never sees, run against the build (#7, spec ruled).
+- **Deterministic guards** that cost no allowance: new dependencies only where the spec allows
+  them, and no newly skipped tests or suppressed lint.
+- **Human rescue rate:** whether a merged pull request is exactly what the dispatch produced, or
+  needed a person's commits, shown by `gumbo history` from public data.
+- **Failed dispatches on the runs page**, including ones that fail before opening a pull request.
+- **A check wrapper.** Run each locked check through a sandbox the person already uses (Anthropic's
+  sandbox runtime, `codex sandbox`, bubblewrap, Docker or Podman), as Bazel's `--run_under` and
+  `go test -exec` do: a command template set per machine so a repository can't weaken it, exit
+  codes passed through, a wrapper's own failure told apart from a failing check, and a refusal to
+  run when a required wrapper fails. No agent's own sandbox covers the checks, because Gumbo runs
+  them after the agent exits, so this is the layer that matters most.
+- **The agents' own sandboxes, turned on.** Claude Code's sandbox settings passed per run where the
+  platform has it (macOS, Linux and WSL2; not native Windows), and Antigravity's `--sandbox`, with
+  each run record saying what isolation was actually in force, since a sandbox that can't start
+  may do nothing silently.
+
+## Then: fit a team's own process
+
+- **Judge options:** a committed list of files the judge never sees (#27); the verdict posted on
+  the pull request (#29).
+- **`gumbo setup`, the rest:** starter files (#28). The ruleset, the safe settings, judging one
+  task or milestone, and rulings files are built or in review.
+- **Per-project settings:** branch names, the pull request template, the unit of work, paths that
+  stop a run for a person, a step after the checks (such as a browser walk), and who marks a pull
+  request ready, declared once per repository. Today's behaviour stays the default.
+- **`gumbo init`:** a project's checks, tasks command and agent instructions, scaffolded.
+- **Batches that stack:** issues of one batch built on each other in order, instead of all from
+  the same commit; intake retries on a transient forge error.
+
+## Later
+
+- **Built-in isolation for checks**, with no installs: a generated `sandbox-exec` profile on
+  macOS, Landlock on Linux, and on Windows a restricted token that contains writes only.
+- **A container recipe**: the whole pipeline in a devcontainer with an egress firewall. Claude
+  Code's subscription login works there; Antigravity's is unproven.
+- Risk tiers: docs and tests fast-track on clean evidence; auth, data, schema and CI changes need
+  a person.
+- Several people dispatching against one repository; resuming after a crash or an empty allowance.
+- Opt-in local traces of a run: the rendered prompt, the patch, check output and the raw verdict.
+- The cheaper-model experiment (see M4 below).
+- A third engine (Codex CLI), then open-weights and local models through an open harness.
+- Scheduled recipes within quota windows (entropy sweeps, doc gardening).
+- Optional team sync of run records to MongoDB.
+- Graduating mature primitives to their own repos.
+
+## How we got here
+
+Gumbo was built milestone by milestone, each ending with us using what it made. The milestones
+and what each live run found are kept as they were written.
+
+### M0. Mise en place (the kitchen setup)
 
 Just enough harness to build everything else the same way, in both hosts.
 
@@ -29,7 +99,7 @@ Antigravity from one source.
 skill answers, allowed commands still run, and `--no-verify` is blocked with Gumbo's reason.
 **Open:** a full `plugin install` in both hosts (the live runs used `--plugin-dir` and workspace files).
 
-## M1. Make the roux (spec work, for real)
+### M1. Make the roux (spec work, for real)
 
 The first thing we actually use.
 
@@ -58,7 +128,7 @@ awaiting its owner's ruling.
 live in both hosts from the installed plugins. Gumbo's own specs (ledger, check hook, dispatcher)
 were written with **roux-specify**. **Open:** conventions referenced by ID.
 
-## M2. Taste it (lagniappe v0)
+### M2. Taste it (lagniappe v0)
 
 Cross-family review, applied first to specs, then to code.
 
@@ -78,7 +148,7 @@ cap. Round two showed that letting "an adjacent feature isn't listed" block made
 unreachable, so verdicts now carry blocking **reasons** and non-blocking **notes**. Round three
 approved both specs. **Open:** diff review on a real change; verdicts on PRs.
 
-## M3. Count the cups (quota ledger v0)
+### M3. Count the cups (quota ledger v0)
 
 - Read remaining budget from both engines (`agy usage`; Claude Code statusline `rate_limits`).
 - Summarize run records: runs, verdicts, budget share per outcome.
@@ -106,7 +176,7 @@ Claude Code's status line, saves the allowance windows Claude Code shows it, and
 reports them with the time they were seen. Only interactive sessions feed it: headless `claude -p`
 runs don't run the status line. **Open:** the optional MongoDB sync.
 
-## M4. The line (dispatcher v0)
+### M4. The line (dispatcher v0)
 
 - Approved issue → fresh worktree → author run bounded by wall time and usage (either engine) →
   the project's own checks (for example `roux check`) → lagniappe → PR with evidence (spec link,
@@ -189,20 +259,3 @@ request, so one that fails before then is missing from the page.
 retries; failed dispatches on the runs page; the cheaper-model experiment.
 
 [roux-tasks]: https://github.com/Noladev/firstroux/blob/main/specs/roux-tasks.md
-
-## M5. Executable all the way
-
-- `roux check` level 3: requirement-to-test traceability in the target repo.
-- Harness guardrail hooks (block test-skipping, lint overrides, edits to generated files and `.env`).
-- Risk tiers via rulesets/CODEOWNERS; security scanners wired in.
-
-## M6. Beyond the line
-
-- Holdout runner (agent-blind scenarios against the build).
-- Scheduled recipes within quota windows (entropy sweeps, doc gardening).
-- Codex CLI adapter, completing the big 3.
-
-## Later
-
-- Open-weights and local models through an open harness.
-- Graduating mature primitives to their own repos.
