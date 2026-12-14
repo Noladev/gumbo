@@ -21,6 +21,8 @@ for the engine and platform rules, [docs/ROADMAP.md](docs/ROADMAP.md) for what's
 - Build a spec on a fresh branch (checks from `.gumbo/checks`, review by the other engine):
   `go run ./cmd/gumbo dispatch --spec <file> --author claude-code --judge antigravity`
   (task by task when `.gumbo/tasks` names a tasks command, such as `roux tasks`)
+  (each check runs with an empty home folder of its own and no credential variables; `--real-home`
+  on `dispatch`, `intake` or `checks` runs them with yours)
 - Take the oldest approved issue (label `approved`, a `Spec: <path>` line) to a pull request:
   `go run ./cmd/gumbo intake --author claude-code --judge antigravity`
 - See the checks a dispatch locks, and their hash: `go run ./cmd/gumbo checks`; run them as a

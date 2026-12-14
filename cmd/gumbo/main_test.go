@@ -304,6 +304,29 @@ func TestIntakeTakesCIIgnore(t *testing.T) {
 	}
 }
 
+// --real-home reaches every dispatch intake makes, and gumbo checks and gumbo dispatch take it.
+// Covers REQ-CEN-005.
+func TestRealHomeFlag(t *testing.T) {
+	getEngine = func(id string) (engine.Engine, error) { return &stub{id: id}, nil }
+	t.Cleanup(func() { getEngine = engine.Get })
+
+	var out bytes.Buffer
+	c, err := intakeConfig([]string{"--author", "claude-code", "--judge", "antigravity", "--real-home"}, &out)
+	if err != nil || !c.Template.RealHome {
+		t.Fatalf("with --real-home: %+v, err %v", c.Template.RealHome, err)
+	}
+	c, err = intakeConfig([]string{"--author", "claude-code", "--judge", "antigravity"}, &out)
+	if err != nil || c.Template.RealHome {
+		t.Fatalf("without --real-home: %+v, err %v", c.Template.RealHome, err)
+	}
+	if _, err := runChecks([]string{"--real-home"}, &out); err != nil {
+		t.Fatalf("checks --real-home: %v", err)
+	}
+	if _, err := runDispatch([]string{"--real-home"}, &out); err == nil || strings.Contains(err.Error(), "flag provided but not defined") {
+		t.Fatalf("dispatch --real-home: %v", err)
+	}
+}
+
 // SPEC-gumbo-check-hook SCN-004. Covers REQ-HKC-006.
 func TestHookPassesArgsAndNeverFails(t *testing.T) {
 	cwd := t.TempDir()

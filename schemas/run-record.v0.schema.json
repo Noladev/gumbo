@@ -100,6 +100,7 @@
       "additionalProperties": false,
       "properties": {
         "hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "home": { "description": "Whether the checks ran with a home folder of their own and without credential variables (separate), or with the person's own (own).", "enum": ["separate", "own"] },
         "results": {
           "type": "array",
           "items": {

@@ -19,9 +19,10 @@ const (
 
 // Checks prints the checks of the repository holding dir as the dispatcher reads them, with
 // their lock hash, and with run set runs them the way a dispatch does (SPEC-gumbo-checks).
-// It reads the working tree as it is. The int is the command's exit status; an error means
+// It reads the working tree as it is; realHome runs the checks with the person's own home folder
+// (SPEC-gumbo-check-env). The int is the command's exit status; an error means
 // the checks couldn't be read at all.
-func Checks(ctx context.Context, dir string, run bool, timeout time.Duration, w io.Writer) (int, error) {
+func Checks(ctx context.Context, dir string, run, realHome bool, timeout time.Duration, w io.Writer) (int, error) {
 	if timeout <= 0 {
 		timeout = 10 * time.Minute
 	}
@@ -58,7 +59,7 @@ func Checks(ctx context.Context, dir string, run bool, timeout time.Duration, w 
 	// REQ-CHK-004 to REQ-CHK-006.
 	failed := 0
 	for _, line := range checks {
-		res, out := runCheck(ctx, repo, line, timeout)
+		res, out := runCheck(ctx, repo, line, timeout, realHome)
 		state := "ok  "
 		if res.ExitCode != 0 {
 			state = "FAIL"
