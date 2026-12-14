@@ -68,7 +68,7 @@ Then both say micro-factory as above, and a test fails if either changes
 
 ## Tasks
 
-- [ ] **TASK-1**: Replace the README after its opening with the text below, and add the tests for its sections, commands and wording. Covers: REQ-RMF-001, REQ-RMF-002, REQ-RMF-003, REQ-RMF-004, REQ-RMF-005, REQ-RMF-006
+- [x] **TASK-1**: Replace the README after its opening with the text below, and add the tests for its sections, commands and wording. Covers: REQ-RMF-001, REQ-RMF-002, REQ-RMF-003, REQ-RMF-004, REQ-RMF-005, REQ-RMF-006
 - [ ] **TASK-2**: Change `gumbo`'s usage line and the CAPABILITIES title. Covers: REQ-RMF-007, REQ-RMF-008, REQ-RMF-009
 
 ## README text
