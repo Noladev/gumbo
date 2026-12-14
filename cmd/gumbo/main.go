@@ -24,6 +24,7 @@ import (
 	"github.com/Noladev/gumbo/internal/ledger"
 	"github.com/Noladev/gumbo/internal/pack"
 	"github.com/Noladev/gumbo/internal/record"
+	"github.com/Noladev/gumbo/internal/setup"
 )
 
 const version = "0.0.1"
@@ -63,7 +64,11 @@ Usage:
                                                       dispatch the oldest approved issue naming a spec, with --pr,
                                                       and report back on it; exit 0 ok, 1 an issue failed,
                                                       2 not started
-  gumbo history [--out FILE]                          a Markdown page of every dispatch pull request and its
+  gumbo setup [--apply]                               plan the gumbo ruleset on the default branch: no deletion
+                                                      or force push, a reviewed pull request, linear history,
+                                                      passing checks; --apply makes each change; never loosens
+                                                      a stricter rule; exit 0 ok, 1 the forge refused a change
+  gumbo history [--out FILE]                        a Markdown page of every dispatch pull request and its
                                                       outcome, from the forge only; --out writes it to FILE
   gumbo statusline                                    Claude Code status line that records its allowance
   gumbo budget                                        remaining allowance per engine, pool and window
@@ -93,6 +98,12 @@ func main() {
 	case "intake":
 		var code int
 		code, err = runIntake(os.Args[2:], os.Stdout)
+		if err == nil {
+			os.Exit(code)
+		}
+	case "setup":
+		var code int
+		code, err = runSetup(os.Args[2:], os.Stdout)
 		if err == nil {
 			os.Exit(code)
 		}
@@ -481,6 +492,24 @@ func runHistory(args []string, w io.Writer) error {
 		return err
 	}
 	return history.Run(context.Background(), history.Config{Repo: dir, Forge: history.GitHub{}, Out: *out, W: w})
+}
+
+// runSetup plans the gumbo ruleset for the current repository, or with --apply makes it
+// (SPEC-gumbo-setup). Exit 0 planned or made, 1 the forge refused a change.
+func runSetup(args []string, w io.Writer) (int, error) {
+	fs := flag.NewFlagSet("setup", flag.ContinueOnError)
+	apply := fs.Bool("apply", false, "make the planned changes (without it, setup only prints them)")
+	if err := fs.Parse(args); err != nil {
+		return 0, err
+	}
+	if fs.NArg() > 0 {
+		return 0, fmt.Errorf("setup: unexpected argument %q", fs.Arg(0))
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		return 0, err
+	}
+	return setup.Run(context.Background(), setup.Config{Repo: dir, Forge: setup.GitHub{}, Apply: *apply, W: w})
 }
 
 // runStatusLine is Claude Code's status line command (REQ-BUD-006). It always prints a line;

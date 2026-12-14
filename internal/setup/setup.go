@@ -1,0 +1,363 @@
+// Package setup gives a repository one ruleset on its default branch, built from published
+// guidance (SPEC-gumbo-setup): no deletion or force push, a pull request with review, linear
+// history and passing checks. It plans first, changes nothing without Apply, and never
+// loosens a rule that is already stricter.
+package setup
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"slices"
+	"sort"
+	"strings"
+)
+
+// Name is the name of the ruleset Gumbo plans.
+const Name = "gumbo"
+
+// DefaultBranch is the ruleset condition GitHub uses for "the default branch".
+const DefaultBranch = "~DEFAULT_BRANCH"
+
+// AdminRole is the actor id of the repository admin role in a ruleset's bypass list.
+const AdminRole = 5
+
+// Repo is what the forge says about the repository.
+type Repo struct {
+	Name            string // owner/name
+	Private         bool
+	DefaultBranch   string
+	RulesetsOffered bool // false when a private repository's plan has no rulesets
+}
+
+// Ruleset is a branch ruleset, with the rules Gumbo plans in fields of their own and every
+// other rule kept as the forge gave it.
+type Ruleset struct {
+	ID             int // 0 until the forge has it
+	Name           string
+	Enforcement    string // active, evaluate or disabled
+	Include        []string
+	Exclude        []string
+	Deletion       bool
+	NonFastForward bool
+	LinearHistory  bool
+	PullRequest    *PullRequest
+	Checks         *Checks
+	Bypass         []Bypass
+	Other          []json.RawMessage // rules Gumbo doesn't plan; kept as they are
+}
+
+// PullRequest is the rule that requires a pull request before merging.
+type PullRequest struct {
+	Approvals        int
+	DismissStale     bool
+	LastPushApproval bool
+	ThreadResolution bool
+	CodeOwnerReview  bool
+	Extra            map[string]json.RawMessage // parameters Gumbo doesn't plan
+}
+
+// Checks is the rule that requires status checks to pass.
+type Checks struct {
+	Strict   bool // the branch must be up to date
+	Contexts []Check
+	Extra    map[string]json.RawMessage
+}
+
+// Check is one required status check.
+type Check struct {
+	Context       string `json:"context"`
+	IntegrationID *int   `json:"integration_id,omitempty"`
+}
+
+// Bypass lets an actor bypass the ruleset; Mode "pull_request" only by merging a pull request.
+type Bypass struct {
+	ActorID   *int   `json:"actor_id"`
+	ActorType string `json:"actor_type"`
+	Mode      string `json:"bypass_mode"`
+}
+
+func (r Ruleset) clone() Ruleset {
+	c := r
+	c.Include = slices.Clone(r.Include)
+	c.Exclude = slices.Clone(r.Exclude)
+	c.Bypass = slices.Clone(r.Bypass)
+	c.Other = slices.Clone(r.Other)
+	if r.PullRequest != nil {
+		p := *r.PullRequest
+		c.PullRequest = &p
+	}
+	if r.Checks != nil {
+		k := *r.Checks
+		k.Contexts = slices.Clone(r.Checks.Contexts)
+		c.Checks = &k
+	}
+	return c
+}
+
+// targetsDefault reports whether the ruleset applies to the default branch.
+func (r Ruleset) targetsDefault(branch string) bool {
+	for _, inc := range r.Include {
+		if inc == DefaultBranch || inc == "~ALL" || inc == "refs/heads/"+branch {
+			return true
+		}
+	}
+	return false
+}
+
+// Forge reads and writes a repository's rulesets: GitHub through gh, or a fake in tests.
+type Forge interface {
+	Repo(ctx context.Context, dir string) (Repo, error)
+	// Writers returns everyone with write access or more.
+	Writers(ctx context.Context, dir string) ([]string, error)
+	// Checks returns the name of every status check that reported on the branch's latest commit.
+	Checks(ctx context.Context, dir, branch string) ([]string, error)
+	// Rulesets returns the repository's own branch rulesets, with their rules.
+	Rulesets(ctx context.Context, dir string) ([]Ruleset, error)
+	// SaveRuleset creates the ruleset when its ID is 0, or replaces it, and returns its ID.
+	SaveRuleset(ctx context.Context, dir string, r Ruleset) (int, error)
+}
+
+// Change is one planned change to the ruleset; each is one call to the forge.
+type Change struct {
+	Summary string
+	apply   func(*Ruleset)
+}
+
+// Plan is what setup would do.
+type Plan struct {
+	NoRuleset string   // why no ruleset is planned, if none is
+	Start     Ruleset  // the ruleset before the changes
+	Changes   []Change // in the order they are made
+	Kept      []string // stricter rules setup keeps (REQ-SET-009)
+	Notes     []string
+}
+
+// Final returns the ruleset as it is after every change.
+func (p Plan) Final() Ruleset {
+	r := p.Start.clone()
+	for _, c := range p.Changes {
+		c.apply(&r)
+	}
+	return r
+}
+
+// MakePlan plans the gumbo ruleset for a repository from its writers, the checks that reported
+// on its default branch and its existing rulesets.
+func MakePlan(repo Repo, writers, checks []string, rulesets []Ruleset) Plan {
+	var p Plan
+	if repo.Private && !repo.RulesetsOffered { // REQ-SET-010
+		p.NoRuleset = "no ruleset planned: " + repo.Name + " is private and its plan doesn't offer rulesets; " +
+			"branch rules need a paid plan or a public repository"
+		return p
+	}
+	branch := repo.DefaultBranch
+	add := func(summary string, apply func(*Ruleset)) {
+		p.Changes = append(p.Changes, Change{Summary: summary, apply: apply})
+	}
+
+	var existing *Ruleset
+	for i := range rulesets {
+		if rulesets[i].Name == Name {
+			existing = &rulesets[i]
+		}
+	}
+	if existing == nil {
+		p.Start = Ruleset{Name: Name, Enforcement: "active", Include: []string{DefaultBranch}}
+		add("create ruleset "+Name+", enforced on the default branch ("+branch+")", func(*Ruleset) {})
+	} else {
+		p.Start = existing.clone()
+		if p.Start.Enforcement != "active" {
+			add("enforce ruleset "+Name+" (it was "+p.Start.Enforcement+")", func(r *Ruleset) { r.Enforcement = "active" })
+		}
+		if !p.Start.targetsDefault(branch) {
+			add("apply ruleset "+Name+" to the default branch ("+branch+")", func(r *Ruleset) {
+				r.Include = append(r.Include, DefaultBranch)
+			})
+		}
+	}
+	cur := p.Start
+
+	// REQ-SET-003
+	if !cur.Deletion {
+		add("block deleting "+branch, func(r *Ruleset) { r.Deletion = true })
+	}
+	if !cur.NonFastForward {
+		add("block force pushes to "+branch, func(r *Ruleset) { r.NonFastForward = true })
+	}
+	// REQ-SET-005
+	if !cur.LinearHistory {
+		add("require linear history on "+branch, func(r *Ruleset) { r.LinearHistory = true })
+	}
+
+	// REQ-SET-008: the bypass comes before the approval, so a stop part way never leaves a
+	// single owner unable to merge.
+	team := len(writers) >= 2
+	if !team {
+		hasAdmin := slices.ContainsFunc(cur.Bypass, func(b Bypass) bool {
+			return b.ActorType == "RepositoryRole" && b.ActorID != nil && *b.ActorID == AdminRole
+		})
+		if !hasAdmin {
+			add("let the repository admin role bypass the pull request rule, for pull requests only", func(r *Ruleset) {
+				id := AdminRole
+				r.Bypass = append(r.Bypass, Bypass{ActorID: &id, ActorType: "RepositoryRole", Mode: "pull_request"})
+			})
+		}
+		p.Notes = append(p.Notes, "only one person has write access, and GitHub doesn't let a pull request's author approve it, "+
+			"so the repository admin role may bypass the approval, for pull requests only; "+
+			"OpenSSF Scorecard's Branch-Protection check counts this bypass against the repository")
+	}
+
+	// REQ-SET-004, REQ-SET-007
+	pr := cur.PullRequest
+	if pr == nil {
+		add("require a pull request before merging into "+branch, func(r *Ruleset) { r.PullRequest = &PullRequest{} })
+		pr = &PullRequest{}
+	}
+	switch {
+	case pr.Approvals < 1:
+		add("require 1 approval", func(r *Ruleset) { r.PullRequest.Approvals = 1 })
+	case pr.Approvals > 1:
+		p.Kept = append(p.Kept, fmt.Sprintf("ruleset %s already requires %d approvals, more than the 1 Gumbo plans; they stay", Name, pr.Approvals))
+	}
+	if !pr.DismissStale {
+		add("dismiss approvals when new commits are pushed", func(r *Ruleset) { r.PullRequest.DismissStale = true })
+	}
+	if team && !pr.LastPushApproval {
+		add("require the approval of someone other than the last pusher", func(r *Ruleset) { r.PullRequest.LastPushApproval = true })
+	}
+	if !team && pr.LastPushApproval {
+		p.Kept = append(p.Kept, "ruleset "+Name+" already requires the approval of someone other than the last pusher; it stays")
+	}
+	if !pr.ThreadResolution {
+		add("require review conversations to be resolved", func(r *Ruleset) { r.PullRequest.ThreadResolution = true })
+	}
+	if pr.CodeOwnerReview {
+		p.Kept = append(p.Kept, "ruleset "+Name+" already requires code owner review; it stays")
+	}
+
+	// REQ-SET-006, REQ-SET-012
+	checks = sortedUnique(checks)
+	if len(checks) == 0 {
+		p.Notes = append(p.Notes, "no status check reported on "+branch+"'s latest commit, so the ruleset requires none; "+
+			"checks can be required once CI has run (run gumbo setup again then)")
+	} else {
+		if cur.Checks == nil {
+			add("require status checks to pass, with the branch up to date: "+strings.Join(checks, ", "), func(r *Ruleset) {
+				r.Checks = &Checks{Strict: true}
+				for _, c := range checks {
+					r.Checks.Contexts = append(r.Checks.Contexts, Check{Context: c})
+				}
+			})
+		} else {
+			if !cur.Checks.Strict {
+				add("require the branch to be up to date before merging", func(r *Ruleset) { r.Checks.Strict = true })
+			}
+			for _, c := range checks {
+				if !slices.ContainsFunc(cur.Checks.Contexts, func(k Check) bool { return k.Context == c }) {
+					add("require check "+c+" to pass", func(r *Ruleset) { r.Checks.Contexts = append(r.Checks.Contexts, Check{Context: c}) })
+				}
+			}
+		}
+	}
+
+	// Stricter rules in the repository's other rulesets stay, since setup never touches them.
+	for _, o := range rulesets {
+		if o.Name == Name || o.Enforcement != "active" || !o.targetsDefault(branch) || o.PullRequest == nil {
+			continue
+		}
+		if o.PullRequest.Approvals > 1 {
+			p.Kept = append(p.Kept, fmt.Sprintf("ruleset %s requires %d approvals, more than the 1 Gumbo plans; it stays", o.Name, o.PullRequest.Approvals))
+		}
+	}
+	return p
+}
+
+func sortedUnique(names []string) []string {
+	var out []string
+	for _, n := range names {
+		if n = strings.TrimSpace(n); n != "" {
+			out = append(out, n)
+		}
+	}
+	sort.Strings(out)
+	return slices.Compact(out)
+}
+
+// Config is one setup run.
+type Config struct {
+	Repo  string // the repository's directory; the forge is asked about it
+	Forge Forge
+	Apply bool
+	W     io.Writer
+}
+
+// Run plans the ruleset and prints the plan, or with Apply makes each change and prints it.
+// It returns 0, or 1 when the forge refused a change (REQ-SET-011).
+func Run(ctx context.Context, c Config) (int, error) {
+	repo, err := c.Forge.Repo(ctx, c.Repo)
+	if err != nil {
+		return 0, fmt.Errorf("setup: reading the repository: %w", err)
+	}
+	var plan Plan
+	if repo.Private && !repo.RulesetsOffered {
+		plan = MakePlan(repo, nil, nil, nil)
+	} else {
+		writers, err := c.Forge.Writers(ctx, c.Repo)
+		if err != nil {
+			return 0, fmt.Errorf("setup: listing people with write access: %w", err)
+		}
+		checks, err := c.Forge.Checks(ctx, c.Repo, repo.DefaultBranch)
+		if err != nil {
+			return 0, fmt.Errorf("setup: listing checks on %s: %w", repo.DefaultBranch, err)
+		}
+		rulesets, err := c.Forge.Rulesets(ctx, c.Repo)
+		if err != nil {
+			return 0, fmt.Errorf("setup: reading rulesets: %w", err)
+		}
+		plan = MakePlan(repo, writers, checks, rulesets)
+	}
+	w := c.W
+	fmt.Fprintf(w, "gumbo setup: %s, default branch %s\n", repo.Name, repo.DefaultBranch)
+	if plan.NoRuleset != "" {
+		fmt.Fprintln(w, plan.NoRuleset)
+		return 0, nil
+	}
+	for _, k := range plan.Kept {
+		fmt.Fprintln(w, "kept:", k)
+	}
+	for _, n := range plan.Notes {
+		fmt.Fprintln(w, "note:", n)
+	}
+	if len(plan.Changes) == 0 {
+		fmt.Fprintln(w, "ruleset "+Name+" is already in place; nothing to change")
+		return 0, nil
+	}
+	if !c.Apply { // REQ-SET-001
+		fmt.Fprintf(w, "planned changes to ruleset %s:\n", Name)
+		for _, ch := range plan.Changes {
+			fmt.Fprintln(w, "  -", ch.Summary)
+		}
+		fmt.Fprintln(w, "nothing changed; run `gumbo setup --apply` to make these changes")
+		return 0, nil
+	}
+	// REQ-SET-002, REQ-SET-011
+	state := plan.Start.clone()
+	for i, ch := range plan.Changes {
+		next := state.clone()
+		ch.apply(&next)
+		id, err := c.Forge.SaveRuleset(ctx, c.Repo, next)
+		if err != nil {
+			fmt.Fprintf(w, "refused: %s: %v\n", ch.Summary, err)
+			for _, rest := range plan.Changes[i+1:] {
+				fmt.Fprintln(w, "not made:", rest.Summary)
+			}
+			return 1, nil
+		}
+		next.ID = id
+		state = next
+		fmt.Fprintln(w, "made:", ch.Summary)
+	}
+	return 0, nil
+}
