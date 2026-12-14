@@ -1,7 +1,7 @@
 {
   "name": "gumbo",
   "version": "0.0.1",
-  "description": "Gumbo: a production-grade software factory for small teams, on the coding-agent subscriptions you already pay for.",
+  "description": "Gumbo: a governed software micro-factory for solo builders and small teams (1–10), built on the coding-agent subscriptions you already pay for.",
   "author": { "name": "Noladev", "url": "https://github.com/Noladev" },
   "homepage": "https://github.com/Noladev/gumbo",
   "repository": "https://github.com/Noladev/gumbo",

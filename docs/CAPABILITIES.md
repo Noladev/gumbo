@@ -2,7 +2,7 @@
 
 This is Gumbo's coverage map: every capability people reasonably expect from a software factory,
 whether it ports to subscription-powered agents, and which primitive owns it. It's the checklist we
-hold ourselves to before calling Gumbo "production-grade".
+hold ourselves to before calling Gumbo ready for the work people trust it with.
 
 **Port** column:
 - **Yes**: works on subscriptions with no meaningful compromise.
