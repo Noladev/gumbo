@@ -175,8 +175,18 @@ stayed a draft. Both first pushes failed CI on formatting, which CI checks only 
 and the locked checks didn't check at all; a gofmt test in `go test` now closes that gap. #4's CI
 round then failed because the judge was denied a command it asked for, the very bug #3 fixes
 (recorded as a veto with no verdict); why the judge wants commands is open as #12.
-**Open:** the judge's denied commands (#12); crash recovery and running several dispatches; the
-cheaper-model experiment.
+Third live run (2026-12-14), four issues in one intake batch: #12, #16 and #18 each became a ready
+pull request on its first attempt and first CI push. #17 failed: its spec put tests for its wording
+requirements out of scope, while the trace rule needs a test for every requirement; the author
+tested them and the judge rightly vetoed. With the line removed it built cleanly. #16 fixed the
+allowance capture of #11, whose spec had no sample of the event and guessed its shape wrong.
+Lessons: a spec for an undocumented format carries a real, sanitized sample, and a spec review
+should know the trace rule. Intake doesn't retry a transient forge error (one 502 stopped a run),
+and every issue in a batch is built from the same commit, so issues that touch the same files
+conflict until the first is merged. `gumbo history` lists only dispatches that opened a pull
+request, so one that fails before then is missing from the page.
+**Open:** crash recovery and running several dispatches; stacking a batch's dispatches; intake
+retries; failed dispatches on the runs page; the cheaper-model experiment.
 
 [roux-tasks]: https://github.com/Noladev/firstroux/blob/main/specs/roux-tasks.md
 
