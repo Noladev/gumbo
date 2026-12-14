@@ -173,12 +173,13 @@ func TestReadmePlannedControls(t *testing.T) {
 // SPEC-gumbo-docs-claims SCN-002. Covers REQ-DOC-006.
 func TestReadmeDescribesQuotaGuard(t *testing.T) {
 	text := strings.Join(strings.Fields(readREADME(t)), " ")
-	want := "won't start a run when a reported allowance window has less than that percentage left"
+	// The micro-factory text (SPEC-gumbo-readme-micro) words the guard as the owner approved it.
+	want := "It won't start a run when an allowance window has less left than you set"
 	if !strings.Contains(text, want) {
 		t.Errorf("README doesn't describe the quota guard: want %q", want)
 	}
-	if !strings.Contains(text, "`--min-remaining PCT`") {
-		t.Error("README doesn't name --min-remaining PCT where it describes the guard")
+	if !strings.Contains(text, "don't start a run when an allowance window is nearly spent | works | `--min-remaining`") {
+		t.Error("README doesn't name --min-remaining where it lists the guard")
 	}
 }
 
@@ -323,15 +324,16 @@ func TestReadmeWhatRunsOnYourMachine(t *testing.T) {
 	}
 	for _, c := range []struct{ req, phrase string }{
 		// covers REQ-POS-007
-		{"REQ-POS-007", "The author and the checks run as your own operating-system account."},
-		{"REQ-POS-007", "The checks run code the author wrote, with that account's access to your files and the network."},
+		// worded as SPEC-gumbo-readme-micro's owner-approved text has it
+		{"REQ-POS-007", "The author and the checks run as your own operating-system account, and the checks run code the author wrote."},
+		{"REQ-POS-007", "a file named by its full path can still be read, and the network is open."},
 		// covers REQ-POS-008
 		{"REQ-POS-008", "Only approved work starts a run."},
 		{"REQ-POS-008", "The author can't run commands other than the locked checks."},
 		{"REQ-POS-008", "AI API keys are removed** from the author's and the checks' environment."},
 		{"REQ-POS-008", "The judge can't change files."},
 		// covers REQ-POS-009
-		{"REQ-POS-009", "Running the checks in a separate environment, and stronger isolation, are planned"},
+		{"REQ-POS-009", "Sending the author's runs of the checks through the same environment, and sandboxing, are planned"},
 		{"REQ-POS-009", "](docs/ROADMAP.md)"},
 	} {
 		if !strings.Contains(sec, c.phrase) {

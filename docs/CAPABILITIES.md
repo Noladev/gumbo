@@ -1,4 +1,4 @@
-# What a software factory is expected to do, and how Gumbo does it on subscriptions
+# What a software factory is expected to do, and what a micro-factory like Gumbo does on subscriptions
 
 This is Gumbo's coverage map: every capability people reasonably expect from a software factory,
 whether it ports to subscription-powered agents, and which primitive owns it. It's the checklist we
