@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -187,6 +188,154 @@ func TestReadmeDropsOverclaims(t *testing.T) {
 	for _, phrase := range []string{"production-grade", "backs off"} {
 		if strings.Contains(text, phrase) {
 			t.Errorf("README contains %q", phrase)
+		}
+	}
+}
+
+func readRepoFile(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(name)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// tagline returns the README's first bold line, its whitespace collapsed.
+func tagline(readme string) (string, error) {
+	m := regexp.MustCompile(`(?s)\*\*(.+?)\*\*`).FindStringSubmatch(readme)
+	if m == nil {
+		return "", fmt.Errorf("README has no bold line")
+	}
+	return strings.Join(strings.Fields(m[1]), " "), nil
+}
+
+// pluginDescription returns the description the README's tagline asks of the plugin manifest.
+func pluginDescription(tag string) string {
+	if tag == "" {
+		return "Gumbo: "
+	}
+	r := []rune(tag)
+	return "Gumbo: " + strings.ToLower(string(r[0])) + string(r[1:])
+}
+
+// checkPluginDescription reports how the manifest's description differs from the tagline.
+func checkPluginDescription(readme string, manifest []byte) error {
+	tag, err := tagline(readme)
+	if err != nil {
+		return err
+	}
+	var m struct {
+		Description string `json:"description"`
+	}
+	if err := json.Unmarshal(manifest, &m); err != nil {
+		return fmt.Errorf("plugin manifest: %v", err)
+	}
+	if want := pluginDescription(tag); m.Description != want {
+		return fmt.Errorf("plugin description %q, want %q", m.Description, want)
+	}
+	return nil
+}
+
+// SPEC-gumbo-positioning SCN-001. Covers REQ-POS-001, REQ-POS-002, REQ-POS-003.
+func TestReadmeOpening(t *testing.T) {
+	readme := readREADME(t)
+	tag, err := tagline(readme)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// covers REQ-POS-001
+	if want := "A governed software micro-factory for solo builders and small teams (1–10), built on the coding-agent subscriptions you already pay for."; tag != want {
+		t.Errorf("tagline %q, want %q", tag, want)
+	}
+	var paras []string
+	for _, p := range strings.Split(strings.ReplaceAll(readme, "\r\n", "\n"), "\n\n") {
+		p = strings.Join(strings.Fields(p), " ")
+		if p == "" || strings.HasPrefix(p, "#") || strings.HasPrefix(p, "**") {
+			continue
+		}
+		paras = append(paras, p)
+	}
+	if len(paras) < 2 {
+		t.Fatalf("README has %d opening paragraphs, want at least 2", len(paras))
+	}
+	// covers REQ-POS-002
+	if q := "what does a right-sized micro-factory look like for one builder or a team of up to ten, running on the subscriptions they already have?"; !strings.Contains(paras[0], q) {
+		t.Errorf("first paragraph doesn't ask %q:\n%s", q, paras[0])
+	}
+	if strings.Contains(paras[0], "two to ten") {
+		t.Error("first paragraph still asks about a team of two to ten")
+	}
+	// covers REQ-POS-003
+	light := "Gumbo is a light factory, not a dark one. People stay at the two gates that matter: approving the work and merging the result. Between them, Gumbo automates a bounded build, locked checks and a review by a different model family, within the plan allowances you already pay for."
+	if paras[1] != light {
+		t.Errorf("second paragraph %q, want %q", paras[1], light)
+	}
+}
+
+// SPEC-gumbo-positioning SCN-002. Covers REQ-POS-004, REQ-POS-005.
+func TestPluginDescriptionMatchesTagline(t *testing.T) {
+	readme := readREADME(t)
+	manifest := []byte(readRepoFile(t, "plugin/plugin.json"))
+	if err := checkPluginDescription(readme, manifest); err != nil {
+		t.Error(err)
+	}
+	// A changed tagline without a changed description must fail.
+	changed := strings.Replace(readme, "**A governed", "**A different", 1)
+	if err := checkPluginDescription(changed, manifest); err == nil {
+		t.Error("a changed tagline with an unchanged description was accepted")
+	}
+}
+
+// SPEC-gumbo-positioning SCN-002. Covers REQ-POS-006.
+func TestCapabilitiesDropsProductionGrade(t *testing.T) {
+	text := strings.ToLower(strings.Join(strings.Fields(readRepoFile(t, "docs/CAPABILITIES.md")), " "))
+	if strings.Contains(text, "production-grade") {
+		t.Error("docs/CAPABILITIES.md contains \"production-grade\"")
+	}
+}
+
+// readmeSection returns the body of the README section titled title, with whitespace collapsed.
+func readmeSection(readme, title string) (string, bool) {
+	lines := strings.Split(strings.ReplaceAll(readme, "\r\n", "\n"), "\n")
+	var body []string
+	in := false
+	for _, l := range lines {
+		if strings.HasPrefix(l, "## ") {
+			if in {
+				break
+			}
+			in = strings.TrimSpace(l) == "## "+title
+			continue
+		}
+		if in {
+			body = append(body, l)
+		}
+	}
+	return strings.Join(strings.Fields(strings.Join(body, " ")), " "), in
+}
+
+// SPEC-gumbo-positioning SCN-003. Covers REQ-POS-007, REQ-POS-008, REQ-POS-009.
+func TestReadmeWhatRunsOnYourMachine(t *testing.T) {
+	sec, ok := readmeSection(readREADME(t), "What runs on your machine")
+	if !ok {
+		t.Fatal("README has no section titled \"What runs on your machine\"")
+	}
+	for _, c := range []struct{ req, phrase string }{
+		// covers REQ-POS-007
+		{"REQ-POS-007", "The author and the checks run as your own operating-system account."},
+		{"REQ-POS-007", "The checks run code the author wrote, with that account's access to your files and the network."},
+		// covers REQ-POS-008
+		{"REQ-POS-008", "Only approved work starts a run."},
+		{"REQ-POS-008", "The author can't run commands other than the locked checks."},
+		{"REQ-POS-008", "AI API keys are removed** from the author's and the checks' environment."},
+		{"REQ-POS-008", "The judge can't change files."},
+		// covers REQ-POS-009
+		{"REQ-POS-009", "Running the checks in a separate environment, and stronger isolation, are planned"},
+		{"REQ-POS-009", "](docs/ROADMAP.md)"},
+	} {
+		if !strings.Contains(sec, c.phrase) {
+			t.Errorf("%s: section doesn't say %q", c.req, c.phrase)
 		}
 	}
 }

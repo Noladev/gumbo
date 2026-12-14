@@ -1,14 +1,19 @@
 # Gumbo
 
-**A software factory for small teams, built on the coding-agent subscriptions you
-already pay for.**
+**A governed software micro-factory for solo builders and small teams (1–10), built on the
+coding-agent subscriptions you already pay for.**
 
 Software factories route approved work through coding agents, independent checks and evidence-based
 review, so agent-written changes arrive verified and auditable instead of piling up in a review
 queue. Today they mostly exist at companies spending thousands of dollars a day on per-token APIs.
-Gumbo asks a different question: what does a *right-sized* factory look like for a team of two to
-ten, running on the subscriptions its people already have? Today that's Claude Code and Antigravity;
-next the other major vendors, then open-weights and local models. See [docs/ENGINES.md](docs/ENGINES.md).
+Gumbo asks a different question: what does a right-sized micro-factory look like for one builder
+or a team of up to ten, running on the subscriptions they already have? Today that's Claude Code and
+Antigravity; next the other major vendors, then open-weights and local models. See
+[docs/ENGINES.md](docs/ENGINES.md).
+
+Gumbo is a light factory, not a dark one. People stay at the two gates that matter: approving the
+work and merging the result. Between them, Gumbo automates a bounded build, locked checks and a
+review by a different model family, within the plan allowances you already pay for.
 
 > **Status: incubating.** This repo is where Gumbo's primitives grow until they're ready to stand on
 > their own. We're building in public, factory runs and all.
@@ -69,6 +74,21 @@ through **files with published JSON schemas** (verdict, run record), never a sha
 you can adopt one without the rest. A spec is just a file: Gumbo doesn't parse its format, so you
 can write specs with Roux, your own template, or plain prose. See [primitives/README.md](primitives/README.md) for
 how a primitive incubates here and when it graduates to its own repo.
+
+## What runs on your machine
+
+The author and the checks run as your own operating-system account. The checks run code the
+author wrote, with that account's access to your files and the network. What narrows that risk
+today:
+
+- **Only approved work starts a run.** `gumbo intake` takes only issues a maintainer approved.
+- **The author can't run commands other than the locked checks.** Its tools are limited to
+  editing files and running the commands in `.gumbo/checks`.
+- **AI API keys are removed** from the author's and the checks' environment.
+- **The judge can't change files.** It reads the spec and the diff, and only answers.
+
+Running the checks in a separate environment, and stronger isolation, are planned: see
+[docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Try it
 

@@ -10,4 +10,4 @@ One directory, installable in both hosts:
 
 Hooks call the `gumbo` binary, which must be on your PATH.
 
-Gumbo: a production-grade software factory for small teams, on the coding-agent subscriptions you already pay for.
+Gumbo: a governed software micro-factory for solo builders and small teams (1–10), built on the coding-agent subscriptions you already pay for.
