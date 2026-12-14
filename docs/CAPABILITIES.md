@@ -79,10 +79,23 @@ hold ourselves to before calling Gumbo "production-grade".
 |---|---|---|---|
 | Run records / audit trail | Who asked, what ran, which engine and model, verdicts, outcome | Yes | shared run-record schema (every primitive) |
 | Cost metering | Spend per durable change | Shaped: measured in **quota-window share**, not dollars | quota ledger |
-| Factory metrics | Time to signal, judge veto rate, holdout escape rate, 14-day rework, cost per durable outcome | Yes | quota ledger (reads run records) |
+| Factory metrics | Time to signal, judge veto rate, holdout escape rate, 14-day rework, cost per durable outcome | Yes | quota ledger (reads run records); see [Factory metrics](#factory-metrics) |
 | Supply chain | SHA-pinned CI actions, scanned skills/plugins/MCP configs | Yes | harness kit |
 | Identity | Agent work is attributable and distinguishable from human work | Shaped: on consumer plans runs act **as the person**; we mark agent work with commit trailers, labels and run IDs instead of a bot account | dispatcher |
 | Policy as code | The rules above live in versioned config, not tribal knowledge | Yes | harness kit + Roux conventions |
+
+### Factory metrics
+
+These five are metrics Gumbo chose to judge its own factory by. They are not an industry standard,
+and other factories measure different things. What `gumbo ledger` reports today:
+
+| Metric | Reported by `gumbo ledger` today |
+|---|---|
+| Time to signal | No |
+| Judge veto rate | Partly: it counts runs by outcome, `vetoed` among them, per engine and per spec, but doesn't compute the rate |
+| Holdout escape rate | No: holdout tests aren't built |
+| 14-day rework | No |
+| Cost per durable outcome | Partly: it totals allowance used, wall time and tokens per engine and per spec, but doesn't yet tell durable outcomes from reworked ones |
 
 ## 8. Continuous maintenance
 

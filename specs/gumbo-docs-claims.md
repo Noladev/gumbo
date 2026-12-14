@@ -68,7 +68,7 @@ Then it says Gumbo chose them and which ones `gumbo ledger` reports today
 ## Tasks
 
 - [x] **TASK-1**: Add the `What works today` table and the test that checks it, and correct the README's claims. Covers: REQ-DOC-001, REQ-DOC-002, REQ-DOC-003, REQ-DOC-004, REQ-DOC-005, REQ-DOC-006, REQ-DOC-007, REQ-DOC-008
-- [ ] **TASK-2**: Describe the factory metrics in `docs/CAPABILITIES.md` as Gumbo's choice, with what the ledger reports today. Covers: REQ-DOC-009, REQ-DOC-010
+- [x] **TASK-2**: Describe the factory metrics in `docs/CAPABILITIES.md` as Gumbo's choice, with what the ledger reports today. Covers: REQ-DOC-009, REQ-DOC-010
 
 ## Ruling
 
