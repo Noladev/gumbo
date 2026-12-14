@@ -68,7 +68,7 @@ Then `What runs on your machine` says the author and checks run as their account
 ## Tasks
 
 - [x] **TASK-1**: Rewrite the README's opening and tagline, match the plugin description to it with a test, and reword CAPABILITIES. Covers: REQ-POS-001, REQ-POS-002, REQ-POS-003, REQ-POS-004, REQ-POS-005, REQ-POS-006
-- [ ] **TASK-2**: Add the `What runs on your machine` section. Covers: REQ-POS-007, REQ-POS-008, REQ-POS-009
+- [x] **TASK-2**: Add the `What runs on your machine` section. Covers: REQ-POS-007, REQ-POS-008, REQ-POS-009
 
 ## Ruling
 

@@ -75,6 +75,21 @@ you can adopt one without the rest. A spec is just a file: Gumbo doesn't parse i
 can write specs with Roux, your own template, or plain prose. See [primitives/README.md](primitives/README.md) for
 how a primitive incubates here and when it graduates to its own repo.
 
+## What runs on your machine
+
+The author and the checks run as your own operating-system account. The checks run code the
+author wrote, with that account's access to your files and the network. What narrows that risk
+today:
+
+- **Only approved work starts a run.** `gumbo intake` takes only issues a maintainer approved.
+- **The author can't run commands other than the locked checks.** Its tools are limited to
+  editing files and running the commands in `.gumbo/checks`.
+- **AI API keys are removed** from the author's and the checks' environment.
+- **The judge can't change files.** It reads the spec and the diff, and only answers.
+
+Running the checks in a separate environment, and stronger isolation, are planned: see
+[docs/ROADMAP.md](docs/ROADMAP.md).
+
 ## Try it
 
 You need Go, git, and the engines you use, each installed and logged in with your own account:
