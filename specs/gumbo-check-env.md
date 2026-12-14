@@ -69,7 +69,7 @@ Then the checks get the person's home folder, and the run record says so
 
 ## Tasks
 
-- [ ] **TASK-1**: Run checks with a home folder of their own and without credential variables, with `--real-home` to opt out. Covers: REQ-CEN-001, REQ-CEN-002, REQ-CEN-003, REQ-CEN-004, REQ-CEN-005, REQ-CEN-006, REQ-CEN-007, REQ-CEN-008
+- [x] **TASK-1**: Run checks with a home folder of their own and without credential variables, with `--real-home` to opt out. Covers: REQ-CEN-001, REQ-CEN-002, REQ-CEN-003, REQ-CEN-004, REQ-CEN-005, REQ-CEN-006, REQ-CEN-007, REQ-CEN-008
 
 ## Ruling
 

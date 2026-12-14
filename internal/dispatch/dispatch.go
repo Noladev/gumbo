@@ -52,6 +52,7 @@ type Config struct {
 	MaxMinutes   int    // author time limit; 0 means 30
 	MinRemaining float64
 	CheckTimeout time.Duration // per check; 0 means 10 minutes
+	RealHome     bool          // run the checks with the person's own home folder (SPEC-gumbo-check-env)
 	JudgeTimeout time.Duration // 0 means 10 minutes
 	Model        string        // optional author model
 	Log          io.Writer     // progress for the person; may be nil
@@ -359,19 +360,19 @@ func attempt(ctx context.Context, c Config, r *Result, n int, spec string, check
 	// Locked checks (REQ-DSP-009).
 	now, _ := os.ReadFile(filepath.Join(r.Worktree, filepath.FromSlash(ChecksFile)))
 	if Hash(now) != r.Hash {
-		rec.Checks = &record.Checks{Hash: r.Hash, Results: []record.CheckResult{}}
+		rec.Checks = &record.Checks{Hash: r.Hash, Home: homeName(c.RealHome), Results: []record.CheckResult{}}
 		return finish("invalid", ChecksFile+" changed during the run, so its results can't be trusted")
 	}
 
 	// Gumbo runs the checks itself (REQ-DSP-011).
 	allPass := true
 	for _, line := range checks {
-		res, out := runCheck(ctx, r.Worktree, line, c.CheckTimeout)
+		res, out := runCheck(ctx, r.Worktree, line, c.CheckTimeout, c.RealHome)
 		a.Checks = append(a.Checks, res)
 		a.Outputs = append(a.Outputs, out)
 		allPass = allPass && res.ExitCode == 0
 	}
-	rec.Checks = &record.Checks{Hash: r.Hash, Results: a.Checks}
+	rec.Checks = &record.Checks{Hash: r.Hash, Home: homeName(c.RealHome), Results: a.Checks} // REQ-CEN-006
 
 	switch {
 	case runErr != nil:
@@ -499,20 +500,27 @@ func retryFeedback(a *Attempt) string {
 // output is a command's stdout and stderr, kept apart.
 type output struct{ stdout, stderr string }
 
-// runCheck runs one check line in the platform's shell, with stdout and stderr together.
-func runCheck(ctx context.Context, dir, line string, limit time.Duration) (record.CheckResult, string) {
-	return runShellTo(ctx, dir, line, limit, nil)
+// runCheck runs one check line in the platform's shell, with stdout and stderr together. Without
+// realHome the check gets a home folder of its own and no credential variables, and the folder is
+// removed when the check ends, however it ends (SPEC-gumbo-check-env).
+func runCheck(ctx context.Context, dir, line string, limit time.Duration, realHome bool) (record.CheckResult, string) {
+	env, cleanup, err := checkEnv(ctx, realHome)
+	if err != nil {
+		return record.CheckResult{Command: line, ExitCode: -1}, "[gumbo: couldn't make a home folder for the check: " + err.Error() + "]"
+	}
+	defer cleanup()
+	return runShellTo(ctx, dir, line, limit, nil, env)
 }
 
 // runCheckOutput runs a line like runCheck but keeps stdout apart from stderr.
 func runCheckOutput(ctx context.Context, dir, line string, limit time.Duration) (record.CheckResult, output) {
 	var stderr bytes.Buffer
-	res, out := runShellTo(ctx, dir, line, limit, &stderr)
+	res, out := runShellTo(ctx, dir, line, limit, &stderr, engine.CleanEnv(os.Environ()))
 	return res, output{stdout: out, stderr: stderr.String()}
 }
 
-// runShellTo runs line; with stderr nil, stderr joins stdout.
-func runShellTo(ctx context.Context, dir, line string, limit time.Duration, stderr io.Writer) (record.CheckResult, string) {
+// runShellTo runs line with env; with stderr nil, stderr joins stdout.
+func runShellTo(ctx context.Context, dir, line string, limit time.Duration, stderr io.Writer, env []string) (record.CheckResult, string) {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	var cmd *exec.Cmd
@@ -522,7 +530,7 @@ func runShellTo(ctx context.Context, dir, line string, limit time.Duration, stde
 		cmd = exec.CommandContext(ctx, "sh", "-c", line)
 	}
 	cmd.Dir = dir
-	cmd.Env = engine.CleanEnv(os.Environ())
+	cmd.Env = env
 	cmd.WaitDelay = 5 * time.Second
 	var buf bytes.Buffer
 	cmd.Stdout = &buf

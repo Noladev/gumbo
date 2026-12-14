@@ -88,7 +88,10 @@ type Result struct {
 
 // Checks is a run's receipt: what Gumbo itself ran after the agent finished.
 type Checks struct {
-	Hash    string        `json:"hash"` // SHA-256 of the check list locked at the start
+	Hash string `json:"hash"` // SHA-256 of the check list locked at the start
+	// Home says whether the checks ran with a home folder of their own ("separate") or with
+	// the person's ("own").
+	Home    string        `json:"home,omitempty"`
 	Results []CheckResult `json:"results"`
 }
 
@@ -159,6 +162,9 @@ func (r *Record) Validate() error {
 	if r.Checks != nil {
 		if !hashPattern.MatchString(r.Checks.Hash) {
 			add("checks.hash must be a lowercase hex SHA-256")
+		}
+		if h := r.Checks.Home; h != "" && h != "separate" && h != "own" {
+			add("checks.home %q is not separate or own", h)
 		}
 		for _, c := range r.Checks.Results {
 			if c.Command == "" {

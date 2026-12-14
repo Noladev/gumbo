@@ -564,6 +564,7 @@ func runStatusLine(in io.Reader, out io.Writer) error {
 func runChecks(args []string, w io.Writer) (int, error) {
 	fs := flag.NewFlagSet("checks", flag.ContinueOnError)
 	run := fs.Bool("run", false, "run every check in the repository's top level")
+	realHome := fs.Bool("real-home", false, "run the checks with your own home folder and environment, not a home folder of their own without credential variables")
 	if err := fs.Parse(args); err != nil {
 		return 0, err
 	}
@@ -574,7 +575,7 @@ func runChecks(args []string, w io.Writer) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	return dispatch.Checks(context.Background(), dir, *run, 0, w)
+	return dispatch.Checks(context.Background(), dir, *run, *realHome, 0, w)
 }
 
 // runDispatch builds one spec on a fresh branch and reports where the evidence is
@@ -591,6 +592,7 @@ func runDispatch(args []string, w io.Writer) (int, error) {
 	pr := fs.Bool("pr", false, "when ready, push the branch, open a draft pull request and wait for CI")
 	ciMinutes := fs.Int("ci-minutes", 30, "longest wait for CI after each push (with --pr)")
 	ciIgnore := fs.String("ci-ignore", "", "CI checks to neither wait for nor judge by: exact names, comma-separated (with --pr)")
+	realHome := fs.Bool("real-home", false, "run the checks with your own home folder and environment, not a home folder of their own without credential variables")
 	if err := fs.Parse(args); err != nil {
 		return 0, err
 	}
@@ -626,6 +628,7 @@ func runDispatch(args []string, w io.Writer) (int, error) {
 		Repo: repo, SpecPath: filepath.ToSlash(spec), Author: a, Judge: j, Base: *base,
 		MaxMinutes: *maxMinutes, MinRemaining: *minRemaining, Model: *model, Log: w,
 		PR: *pr, Forge: dispatch.GitHub{}, CIMinutes: *ciMinutes, CIIgnore: dispatch.ParseCIIgnore(*ciIgnore),
+		RealHome: *realHome,
 	})
 	if err != nil {
 		return 0, err
@@ -676,6 +679,7 @@ func intakeConfig(args []string, w io.Writer) (intake.Config, error) {
 	ciMinutes := fs.Int("ci-minutes", 30, "longest wait for CI after each push")
 	ciIgnore := fs.String("ci-ignore", "", "CI checks each dispatch neither waits for nor judges by: exact names, comma-separated")
 	model := fs.String("model", "", "author model (the engine's default otherwise)")
+	realHome := fs.Bool("real-home", false, "run the checks with your own home folder and environment, not a home folder of their own without credential variables")
 	if err := fs.Parse(args); err != nil {
 		return none, err
 	}
@@ -698,6 +702,7 @@ func intakeConfig(args []string, w io.Writer) (intake.Config, error) {
 		Template: dispatch.Config{
 			Author: a, Judge: j, MaxMinutes: *maxMinutes, MinRemaining: *minRemaining, Model: *model,
 			Forge: dispatch.GitHub{}, CIMinutes: *ciMinutes, CIIgnore: dispatch.ParseCIIgnore(*ciIgnore), Log: w, // REQ-CIG-004
+			RealHome: *realHome, // REQ-CEN-005
 		},
 	}, nil
 }
