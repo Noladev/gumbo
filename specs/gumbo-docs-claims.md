@@ -25,7 +25,6 @@ reports today.
 - Rewriting other documents, or the README beyond the claims named here.
 - The public factory runs page, contribution guides and a terms page.
 - Building any of the planned controls.
-- Tests for the wording requirements beyond those a requirement asks for; the review checks the rest.
 
 ## Requirements
 
@@ -76,3 +75,7 @@ Then it says Gumbo chose them and which ones `gumbo ledger` reports today
 Ruled 2026-12-14 by delegate, under the owner's standing instruction to rule factory specs that a
 cross-family lagniappe review approves, and the owner's request to build the launch gates through
 Gumbo. Antigravity vetoed two drafts for bundled requirements and approved the third with notes.
+
+Amended 2026-12-14: the first build was vetoed for testing the wording requirements, which an
+out-of-scope line excluded. Every requirement needs a test under the trace rule, so the line
+contradicted it and is removed: tests for every requirement are in scope.
