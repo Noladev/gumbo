@@ -143,7 +143,7 @@ func (s *claudeStream) line(b []byte) {
 	case "result":
 		s.result = append([]byte{}, b...)
 	case "rate_limit_event":
-		if w, ok := parseRateLimitEvent(b, s.now()); ok {
+		for _, w := range parseRateLimitEvent(b, s.now()) {
 			if s.windows == nil {
 				s.windows = map[string]savedWindow{}
 			}

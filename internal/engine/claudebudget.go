@@ -24,10 +24,14 @@ import (
 // reports each window as it changes (2.1.337, undocumented; the Agent SDK's SDKRateLimitEvent):
 //
 //	{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","rateLimitType":"seven_day",
-//	 "utilization":0.3,"resetsAt":1738857600}}
+//	 "resetsAt":1738857600,"unifiedWindows":{
+//	   "seven_day":{"utilization":0.3,"resetsAt":1738857600,"status":"allowed"},
+//	   "seven_day_overage_included":{"utilization":0.5,"resetsAt":1738857600,"status":"allowed"}}}}
 //
-// with utilization a fraction and resetsAt in Unix seconds. Run saves those into the same
-// snapshot (SPEC-gumbo-ledger-dispatch REQ-LDP-002), keeping windows the run didn't report.
+// with each window's utilization a fraction and resetsAt in Unix seconds. Gumbo reads the
+// five_hour and seven_day entries of unifiedWindows and ignores the rest (REQ-LDP-007). Run
+// saves those into the same snapshot (SPEC-gumbo-ledger-dispatch REQ-LDP-002), keeping
+// windows the run didn't report.
 
 // claudeWindows maps Claude Code's window names to Gumbo's, in display order.
 var claudeWindows = []struct{ key, name string }{{"five_hour", "5h"}, {"seven_day", "weekly"}}
@@ -104,29 +108,39 @@ func StatusLine(input []byte, now time.Time) (string, error) {
 	return line, saveWindows(seen, now)
 }
 
-// parseRateLimitEvent reads one stream-json rate_limit_event. ok is false for any event Gumbo
-// doesn't recognise: another window, a missing field, or a utilization that isn't a fraction.
-func parseRateLimitEvent(b []byte, seen time.Time) (savedWindow, bool) {
+// parseRateLimitEvent reads the windows of one stream-json rate_limit_event from
+// rate_limit_info.unifiedWindows (REQ-LDP-007). It returns only the five_hour and seven_day
+// entries Gumbo recognises; an entry with a missing field, or a utilization that isn't a
+// fraction, is skipped, and any other entry is ignored.
+func parseRateLimitEvent(b []byte, seen time.Time) []savedWindow {
 	var ev struct {
 		Info *struct {
-			RateLimitType string   `json:"rateLimitType"`
-			Utilization   *float64 `json:"utilization"`
-			ResetsAt      *float64 `json:"resetsAt"`
+			Windows map[string]json.RawMessage `json:"unifiedWindows"`
 		} `json:"rate_limit_info"`
 	}
-	if json.Unmarshal(b, &ev) != nil || ev.Info == nil || ev.Info.Utilization == nil || ev.Info.ResetsAt == nil {
-		return savedWindow{}, false
+	if json.Unmarshal(b, &ev) != nil || ev.Info == nil {
+		return nil
 	}
-	u, at := *ev.Info.Utilization, *ev.Info.ResetsAt
-	if u < 0 || u > 1 || at <= 0 {
-		return savedWindow{}, false
-	}
+	var ws []savedWindow
 	for _, w := range claudeWindows {
-		if w.key == ev.Info.RateLimitType {
-			return savedWindow{Window: w.name, UsedPct: u * 100, ResetsAt: time.Unix(int64(at), 0).UTC(), SeenAt: seen.UTC()}, true
+		raw, ok := ev.Info.Windows[w.key]
+		if !ok {
+			continue
 		}
+		var e struct {
+			Utilization *float64 `json:"utilization"`
+			ResetsAt    *float64 `json:"resetsAt"`
+		}
+		if json.Unmarshal(raw, &e) != nil || e.Utilization == nil || e.ResetsAt == nil {
+			continue
+		}
+		u, at := *e.Utilization, *e.ResetsAt
+		if u < 0 || u > 1 || at <= 0 {
+			continue
+		}
+		ws = append(ws, savedWindow{Window: w.name, UsedPct: u * 100, ResetsAt: time.Unix(int64(at), 0).UTC(), SeenAt: seen.UTC()})
 	}
-	return savedWindow{}, false
+	return ws
 }
 
 // saveWindows writes the windows a headless run or the status line reported into the snapshot, keeping the saved
