@@ -10,84 +10,94 @@ request, vetoes and failed CI included.
 Ordering rule: **credibility first.** Do what makes a sceptical reader's checks come out true,
 then what makes the factory's verdicts more trustworthy, then what fits it to a team's own process.
 
+Status lives in GitHub: each line below links its issue, and each section is a milestone
+([Now](https://github.com/Noladev/gumbo/milestone/1), [Next](https://github.com/Noladev/gumbo/milestone/2), [Then](https://github.com/Noladev/gumbo/milestone/3), [Later](https://github.com/Noladev/gumbo/milestone/4))
+whose page shows what is open and done. A roadmap issue has no spec until someone writes one, and
+intake builds an issue only once it has a `Spec:` line and a maintainer's `approved` label.
+
 Every item works on both engines we hold today (Claude Code, Antigravity) and on macOS, Linux and
 Windows. Other engines come later (see [ENGINES.md](ENGINES.md)).
 
 ## Now: ready to show
 
-- **Say what Gumbo is, and what it runs as.** The micro-factory positioning in the README and the
-  plugin, and a plain account of what runs on your machine and as whom.
-- **Checks away from your credentials.** Each check gets a home folder of its own and no
-  credential variables, so tests the author wrote don't find your SSH keys, GitHub login or cloud
-  credentials where tools look for them. Not a sandbox; the cheap step that works everywhere.
+- **Done:** the honest README and runs page (#12, #16, #17, #18); the micro-factory positioning
+  and what runs on your machine (#34, #38); checks with a home folder of their own and no
+  credential variables (#35).
+- **A dispatch's branches live until its pull request closes** (#40): `gumbo clean`, cleanup at
+  the start of intake, and the factory's conventions written down.
 - **Check lines with quotes on Windows.** Go escapes a check line's inner quotes in a way
   `cmd.exe` doesn't read, so `dir /b "C:\path"` or `go test -run "A|B"` fails under Gumbo while
-  the same line works in `cmd` itself. Found while testing the separate check environment.
-- **A recording and prebuilt binaries**, so trying Gumbo doesn't need Go installed.
-- **Contributor docs:** CONTRIBUTING, a code of conduct, and a page on how Gumbo stays within each
-  vendor's subscription terms.
+  the same line works in `cmd` itself. Found while testing the separate check environment (#42).
+- **A recording and prebuilt binaries**, so trying Gumbo doesn't need Go installed (#44, #43).
+- **Contributor docs:** CONTRIBUTING and a code of conduct (#45), and a page on how Gumbo stays
+  within each vendor's subscription terms (#46).
 
 ## Next: verdicts you can trust
 
 - **Holdout tests** the author never sees, run against the build (#7, spec ruled).
 - **Deterministic guards** that cost no allowance: new dependencies only where the spec allows
-  them, and no newly skipped tests or suppressed lint.
+  them, and no newly skipped tests or suppressed lint (#47).
 - **Human rescue rate:** whether a merged pull request is exactly what the dispatch produced, or
-  needed a person's commits, shown by `gumbo history` from public data.
-- **Failed dispatches on the runs page**, including ones that fail before opening a pull request.
+  needed a person's commits, shown by `gumbo history` from public data (#48).
+- **Failed dispatches on the runs page**, including ones that fail before opening a pull request (#49).
 - **A check wrapper.** Run each locked check through a sandbox the person already uses (Anthropic's
   sandbox runtime, `codex sandbox`, bubblewrap, Docker or Podman), as Bazel's `--run_under` and
   `go test -exec` do: a command template set per machine so a repository can't weaken it, exit
   codes passed through, a wrapper's own failure told apart from a failing check, and a refusal to
   run when a required wrapper fails. No agent's own sandbox covers the checks, because Gumbo runs
-  them after the agent exits, so this is the layer that matters most.
+  them after the agent exits, so this is the layer that matters most (#50).
 - **The author's runs of the checks, hardened too.** During its turn the author runs the check
   commands itself, in its own environment. Allowing it `gumbo checks --run` instead of the raw
   commands sends every run of the checks through the same separate environment, and later the
-  same wrapper, on every platform.
+  same wrapper, on every platform (#51).
 - **A guard on git hooks and config.** A linked worktree shares the main repository's hooks, and
   Gumbo's own commits run them, so check code that writes a hook would run again later. Fail the
-  attempt when hooks or git config changed across it.
+  attempt when hooks or git config changed across it (#52).
 - **Confirm the author's reads stay in the worktree.** Its file-reading tool isn't limited by path
-  today; a harmless headless probe settles whether Claude Code confines it, and if not, scope it.
-- **`GOTOOLCHAIN=local` in checks**, so a check never downloads a Go toolchain.
+  today; a harmless headless probe settles whether Claude Code confines it, and if not, scope it
+  (#53).
+- **`GOTOOLCHAIN=local` in checks**, so a check never downloads a Go toolchain (#54).
 - **The agents' own sandboxes, turned on.** Claude Code's sandbox settings passed per run where the
   platform has it (macOS, Linux and WSL2; not native Windows), and Antigravity's `--sandbox`, with
   each run record saying what isolation was actually in force for the author, the judge and the
   checks, since a sandbox that can't start may do nothing silently. Antigravity already takes
-  per-run settings from Gumbo, so its sandbox is likely a few more keys in that payload.
+  per-run settings from Gumbo, so its sandbox is likely a few more keys in that payload (#55).
 - **`gumbo doctor`**, which probes whether a configured wrapper really blocks: writing outside the
   worktree, reading the home folder, opening a connection. Wrapper recipes for each runtime are a
-  good first contribution, kept as documented examples rather than code in Gumbo.
+  good first contribution, kept as documented examples rather than code in Gumbo (#56).
 
 ## Then: fit a team's own process
 
 - **Judge options:** a committed list of files the judge never sees (#27); the verdict posted on
   the pull request (#29).
-- **`gumbo setup`, the rest:** starter files (#28). The ruleset, the safe settings, judging one
-  task or milestone, and rulings files are built or in review.
+- **`gumbo setup`, the rest:** starter files (#28). Done: the ruleset (#24), the safe settings
+  (#26), judging one task or milestone (#23) and rulings files (#25).
+- **Amended spec text:** tell the judge which part of a spec a later section supersedes (#5).
 - **Per-project settings:** branch names, the pull request template, the unit of work, paths that
   stop a run for a person, a step after the checks (such as a browser walk), and who marks a pull
-  request ready, declared once per repository. Today's behaviour stays the default.
-- **`gumbo init`:** a project's checks, tasks command and agent instructions, scaffolded.
+  request ready, declared once per repository. Today's behaviour stays the default (#57).
+- **`gumbo init`:** a project's checks, tasks command and agent instructions, scaffolded (#58).
 - **Batches that stack:** issues of one batch built on each other in order, instead of all from
-  the same commit; intake retries on a transient forge error.
+  the same commit (#59); intake retries on a transient forge error (#60).
 
 ## Later
 
 - **Built-in isolation for checks**, with no installs: a generated `sandbox-exec` profile on
-  macOS, Landlock on Linux, and on Windows a restricted token that contains writes only.
+  macOS, Landlock on Linux, and on Windows a restricted token that contains writes only (#61).
 - **A container recipe**: the whole pipeline in a devcontainer with an egress firewall. Claude
-  Code's subscription login works there; Antigravity's is unproven.
+  Code's subscription login works there; Antigravity's is unproven (#62).
 - Risk tiers: docs and tests fast-track on clean evidence; auth, data, schema and CI changes need
-  a person.
-- Several people dispatching against one repository; resuming after a crash or an empty allowance.
-- Opt-in local traces of a run: the rendered prompt, the patch, check output and the raw verdict.
-- The cheaper-model experiment (see M4 below).
-- A third engine (Codex CLI), then open-weights and local models through an open harness.
-- Scheduled recipes within quota windows (entropy sweeps, doc gardening).
-- Optional team sync of run records to MongoDB.
-- Graduating mature primitives to their own repos.
+  a person (#63).
+- Several people dispatching against one repository; resuming after a crash or an empty allowance
+  (#64).
+- Opt-in local traces of a run: the rendered prompt, the patch, check output and the raw verdict
+  (#65).
+- The cheaper-model experiment (see M4 below) (#66).
+- A third engine (Codex CLI), then open-weights and local models through an open harness (#67).
+- Plain prompts through the engine adapters, for cross-family judging of model output (#6).
+- Scheduled recipes within quota windows (entropy sweeps, doc gardening) (#68).
+- Optional team sync of run records to MongoDB (#69).
+- Graduating mature primitives to their own repos (#70).
 
 ## Writing
 
