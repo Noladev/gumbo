@@ -326,7 +326,7 @@ func TestReadmeWhatRunsOnYourMachine(t *testing.T) {
 		// covers REQ-POS-007
 		// worded as SPEC-gumbo-readme-micro's owner-approved text has it
 		{"REQ-POS-007", "The author and the checks run as your own operating-system account, and the checks run code the author wrote."},
-		{"REQ-POS-007", "a file named by its full path can still be read, and the network is open."},
+		{"REQ-POS-007", "a file named by its full path can still be read, a program can still ask your operating system's credential store directly, and the network is open."},
 		// covers REQ-POS-008
 		{"REQ-POS-008", "Only approved work starts a run."},
 		{"REQ-POS-008", "The author can't run commands other than the locked checks."},
@@ -339,5 +339,26 @@ func TestReadmeWhatRunsOnYourMachine(t *testing.T) {
 		if !strings.Contains(sec, c.phrase) {
 			t.Errorf("%s: section doesn't say %q", c.req, c.phrase)
 		}
+	}
+}
+
+// checksHomeBullet is the bullet on the checks' home folder, as REQ-CEG-003 gives it.
+const checksHomeBullet = "- **The checks Gumbo runs get a home folder of their own** and no credential variables, and git in a check has its general credential helper switched off, so code the author wrote doesn't find your SSH keys, GitHub login or cloud credentials where tools look for them. This isn't a sandbox: a file named by its full path can still be read, a program can still ask your operating system's credential store directly, and the network is open. The author's own runs of the checks, during its turn, still use your environment. - **The judge can't change files.**"
+
+// SPEC-gumbo-check-env-git SCN-003. Covers REQ-CEG-003.
+func TestReadmeChecksHomeBullet(t *testing.T) {
+	sec, ok := readmeSection(readREADME(t), "What runs on your machine")
+	if !ok {
+		t.Fatal("README has no section titled \"What runs on your machine\"")
+	}
+	if !strings.Contains(sec, checksHomeBullet) {
+		t.Errorf("the README's checks bullet isn't REQ-CEG-003's:\n%s", sec)
+	}
+	b, err := os.ReadFile(filepath.Join("..", "..", "specs", "gumbo-readme-micro.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if spec := strings.Join(strings.Fields(string(b)), " "); !strings.Contains(spec, checksHomeBullet) {
+		t.Error("SPEC-gumbo-readme-micro's checks bullet isn't REQ-CEG-003's")
 	}
 }
