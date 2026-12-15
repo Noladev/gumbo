@@ -229,11 +229,30 @@ func items(repo string, d Dispatch) []item {
 }
 
 // display shows a worktree relative to the repository when it's inside it.
+// git reports a worktree's folder with links and short names resolved (macOS's /var is
+// /private/var, Windows' temporary folder can be a short 8.3 name), so both sides are resolved
+// before they're compared.
 func display(repo, path string) string {
-	if rel, err := filepath.Rel(repo, path); err == nil && !strings.HasPrefix(rel, "..") && !filepath.IsAbs(rel) {
-		return filepath.ToSlash(rel)
+	if rel, ok := inside(repo, path); ok {
+		return rel
+	}
+	r, err1 := filepath.EvalSymlinks(repo)
+	p, err2 := filepath.EvalSymlinks(path)
+	if err1 == nil && err2 == nil {
+		if rel, ok := inside(r, p); ok {
+			return rel
+		}
 	}
 	return filepath.ToSlash(path)
+}
+
+// inside returns path relative to dir, with forward slashes, when it's inside dir.
+func inside(dir, path string) (string, bool) {
+	rel, err := filepath.Rel(dir, path)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", false
+	}
+	return filepath.ToSlash(rel), true
 }
 
 // dispatchBranches returns the gumbo/ branches the repository's dispatch run records name
