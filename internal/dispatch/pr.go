@@ -107,10 +107,13 @@ func publish(ctx context.Context, c Config, r *Result, spec string, checks []str
 		return fail("opening the pull request failed: " + err.Error())
 	}
 	r.PR = pr
+	r.events.emit(Event{Kind: EventPullRequest, PR: pr})
 	fmt.Fprintf(c.Log, "pull request (draft): %s\n", pr)
 
 	for round := 0; ; round++ {
+		r.events.emit(Event{Kind: EventCIWaitStart, Push: round + 1})
 		w := waitCI(ctx, c, r, round, sha)
+		r.events.emit(Event{Kind: EventCIWaitEnd, Push: round + 1, Outcome: w.Outcome})
 		r.CI = append(r.CI, w)
 		fmt.Fprintf(c.Log, "CI after push %d: %s\n", round+1, w.Outcome)
 		switch {
@@ -125,8 +128,7 @@ func publish(ctx context.Context, c Config, r *Result, spec string, checks []str
 		}
 
 		// A CI round (REQ-DPR-009), handled like a dispatch attempt but never retried.
-		a := attempt(ctx, c, r, len(r.Attempts)+1, spec, checks, ciFeedback(ctx, c, r, w, round+1), unit{base: r.Base})
-		a.CIRound = round + 1
+		a := attempt(ctx, c, r, len(r.Attempts)+1, spec, checks, ciFeedback(ctx, c, r, w, round+1), unit{base: r.Base, ciRound: round + 1})
 		r.Attempts = append(r.Attempts, a)
 		if err := saveRecords(r.RunDir, a); err != nil {
 			return 0, err
