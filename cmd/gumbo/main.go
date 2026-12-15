@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Noladev/gumbo/internal/clean"
 	"github.com/Noladev/gumbo/internal/dispatch"
 	"github.com/Noladev/gumbo/internal/engine"
 	"github.com/Noladev/gumbo/internal/history"
@@ -67,6 +68,10 @@ Usage:
                                                       dispatch the oldest approved issue naming a spec, with --pr,
                                                       and report back on it; exit 0 ok, 1 an issue failed,
                                                       2 not started
+  gumbo clean [--apply]                               list the worktrees, local branches and pushed branches of
+                                                      dispatches whose pull request is merged or closed, and what
+                                                      is kept and why; --apply removes them (intake does this
+                                                      first); exit 0 ok, 1 an item couldn't be removed
   gumbo setup [--apply]                               plan the gumbo ruleset on the default branch: no deletion
                                                       or force push, a reviewed pull request, linear history,
                                                       passing checks; and safe settings: merged branches deleted,
@@ -105,6 +110,12 @@ func main() {
 	case "intake":
 		var code int
 		code, err = runIntake(os.Args[2:], os.Stdout)
+		if err == nil {
+			os.Exit(code)
+		}
+	case "clean":
+		var code int
+		code, err = runClean(os.Args[2:], os.Stdout)
 		if err == nil {
 			os.Exit(code)
 		}
@@ -544,6 +555,25 @@ func runSetup(args []string, w io.Writer) (int, error) {
 	return setup.Run(context.Background(), setup.Config{Repo: dir, Forge: setup.GitHub{}, Apply: *apply, W: w})
 }
 
+// runClean lists, or with --apply removes, what merged and closed dispatches left behind
+// (SPEC-gumbo-clean). Exit 0 ok, 1 an item couldn't be removed.
+func runClean(args []string, w io.Writer) (int, error) {
+	fs := flag.NewFlagSet("clean", flag.ContinueOnError)
+	apply := fs.Bool("apply", false, "remove what's listed (without it, clean only lists)")
+	if err := fs.Parse(args); err != nil {
+		return 0, err
+	}
+	if fs.NArg() > 0 {
+		return 0, fmt.Errorf("clean: unexpected argument %q", fs.Arg(0))
+	}
+	top, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		return 0, fmt.Errorf("clean: run it inside a git repository: %v", err)
+	}
+	repo := filepath.FromSlash(strings.TrimSpace(string(top)))
+	return clean.Run(context.Background(), clean.Config{Repo: repo, Forge: clean.GitHub{}, Apply: *apply, W: w})
+}
+
 // runStatusLine is Claude Code's status line command (REQ-BUD-006). It always prints a line;
 // a failure to save goes to stderr, never into a broken status line.
 func runStatusLine(in io.Reader, out io.Writer) error {
@@ -699,6 +729,7 @@ func intakeConfig(args []string, w io.Writer) (intake.Config, error) {
 	}
 	return intake.Config{
 		Label: *label, Limit: *limit, Tracker: intake.GitHub{}, Dispatch: dispatch.Run, Log: w,
+		Forge: clean.GitHub{}, // REQ-CLN-007
 		Template: dispatch.Config{
 			Author: a, Judge: j, MaxMinutes: *maxMinutes, MinRemaining: *minRemaining, Model: *model,
 			Forge: dispatch.GitHub{}, CIMinutes: *ciMinutes, CIIgnore: dispatch.ParseCIIgnore(*ciIgnore), Log: w, // REQ-CIG-004

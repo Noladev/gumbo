@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Noladev/gumbo/internal/clean"
 	"github.com/Noladev/gumbo/internal/dispatch"
 )
 
@@ -67,7 +68,10 @@ type Config struct {
 	// Template is the dispatch configuration (engines, limits, forge); intake sets the repo,
 	// spec, base, pull request and issue.
 	Template dispatch.Config
-	Log      io.Writer
+	// Forge, when set, is where intake cleans up merged and closed dispatches before it takes
+	// an issue (REQ-CLN-007); nil skips the clean-up.
+	Forge clean.Forge
+	Log   io.Writer
 }
 
 // Exit statuses.
@@ -111,6 +115,15 @@ func Run(ctx context.Context, c Config) (int, error) {
 		fmt.Fprintf(c.Log, "NOT STARTED: check out %s, the default branch, before intake\n", def)
 		return NotStarted, nil
 	}
+
+	// Clean up as `gumbo clean --apply` does; what can't be removed never stops intake
+	// (REQ-CLN-007).
+	if c.Forge != nil {
+		if _, err := clean.Run(ctx, clean.Config{Repo: c.Repo, Forge: c.Forge, Apply: true, OnlyRemoved: true, W: c.Log}); err != nil {
+			fmt.Fprintf(c.Log, "couldn't clean up merged and closed dispatches: %v\n", err)
+		}
+	}
+
 	if _, err := git(ctx, c.Repo, "fetch", "--quiet", "origin", def); err != nil {
 		return 0, fmt.Errorf("intake: fetching %s: %w", def, err)
 	}
