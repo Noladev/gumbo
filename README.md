@@ -123,6 +123,7 @@ interactive sessions too, set Claude Code's status line to `{"type": "command", 
 | `gumbo lagniappe` | Judge a spec, or a change against it, with a different model family; exit 0 approve, 1 veto, 2 not started, 3 no verdict |
 | `gumbo dispatch` | Build a spec on its own branch: author, checks, review, one retry; `--pr` opens a pull request and watches CI |
 | `gumbo intake` | Dispatch the oldest approved issue that names a spec, and report back on it |
+| `gumbo clean` | List, then with `--apply` remove, the worktrees and branches of dispatches whose pull request is merged or closed |
 | `gumbo ledger` | What runs cost, per engine and per spec |
 | `gumbo history` | A Markdown page of every dispatch pull request and its outcome |
 | `gumbo statusline` | A Claude Code status line that records its allowance |

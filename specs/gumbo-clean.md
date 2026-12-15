@@ -73,8 +73,8 @@ Then each convention listed in REQ-CLN-008 is there
 
 ## Tasks
 
-- [ ] **TASK-1**: Add `gumbo clean`, and clean up at the start of `gumbo intake`. Covers: REQ-CLN-001, REQ-CLN-002, REQ-CLN-003, REQ-CLN-004, REQ-CLN-005, REQ-CLN-006, REQ-CLN-007
-- [ ] **TASK-2**: Write `docs/CONVENTIONS.md`. Covers: REQ-CLN-008
+- [x] **TASK-1**: Add `gumbo clean`, and clean up at the start of `gumbo intake`. Covers: REQ-CLN-001, REQ-CLN-002, REQ-CLN-003, REQ-CLN-004, REQ-CLN-005, REQ-CLN-006, REQ-CLN-007
+- [x] **TASK-2**: Write `docs/CONVENTIONS.md`. Covers: REQ-CLN-008
 
 ## Ruling
 
