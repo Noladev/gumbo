@@ -87,7 +87,7 @@ Then it prints a feed that passes the feed schema, with each pull request's step
 
 ## Tasks
 
-- [ ] **TASK-1**: Append `events.jsonl` from `gumbo dispatch`, and publish its schema. Covers: REQ-FED-001, REQ-FED-002, REQ-FED-003, REQ-FED-004
+- [x] **TASK-1**: Append `events.jsonl` from `gumbo dispatch`, and publish its schema. Covers: REQ-FED-001, REQ-FED-002, REQ-FED-003, REQ-FED-004
 - [ ] **TASK-2**: Publish the feed schema and add `gumbo feed`. Covers: REQ-FED-005, REQ-FED-006, REQ-FED-007, REQ-FED-008, REQ-FED-009
 - [ ] **TASK-3**: Add `--json` to `gumbo history`. Covers: REQ-FED-010
 

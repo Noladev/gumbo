@@ -106,11 +106,13 @@ type Result struct {
 	Guards      []string
 	GuardSource string
 	hooks       []engine.Hook // the guards the author's runs get in their settings
+
+	events *events // events.jsonl in RunDir (SPEC-gumbo-feed)
 }
 
 // Run performs a dispatch. An error means something broke in Gumbo or git, not that the
 // work failed; a refusal or failed attempts come back in Result.
-func Run(ctx context.Context, c Config) (*Result, error) {
+func Run(ctx context.Context, c Config) (_ *Result, err error) {
 	if c.MaxMinutes <= 0 {
 		c.MaxMinutes = 30
 	}
@@ -210,6 +212,20 @@ func Run(ctx context.Context, c Config) (*Result, error) {
 	if err := os.MkdirAll(r.RunDir, 0o755); err != nil {
 		return nil, err
 	}
+	// Events from here on, ending with how the dispatch ended (REQ-FED-001). A refusal after this
+	// point removes the run folder, and with it any end to record.
+	r.events = newEvents(r.RunDir, r.RunID, c.Log)
+	r.events.emit(Event{Kind: EventStarted, Spec: filepath.ToSlash(c.SpecPath), Issue: c.Issue})
+	defer func() {
+		if r.RunDir == "" {
+			return
+		}
+		outcome := map[int]string{Ready: "ready", NotReady: "not ready"}[r.Code]
+		if err != nil {
+			outcome = "error"
+		}
+		r.events.emit(Event{Kind: EventEnded, Outcome: outcome})
+	}()
 	if _, err := git(ctx, c.Repo, "worktree", "add", "-b", r.Branch, r.Worktree, r.Base); err != nil {
 		return nil, fmt.Errorf("creating the worktree: %w", err)
 	}
@@ -236,6 +252,11 @@ func Run(ctx context.Context, c Config) (*Result, error) {
 				removeRun(ctx, c.Repo, r)
 				return refuse("every task of %s is already done", c.SpecPath)
 			}
+			ids := make([]string, len(units))
+			for i, u := range units {
+				ids[i] = u.ID
+			}
+			r.events.emit(Event{Kind: EventTasks, Tasks: ids})
 			fmt.Fprintf(c.Log, "%d of %d tasks to build\n", len(units), len(list))
 		}
 	}
@@ -303,9 +324,10 @@ func saveRecords(dir string, a *Attempt) error {
 
 // unit is what one attempt builds: the whole spec (task nil) or one task, on top of base.
 type unit struct {
-	task *Task
-	base string // the commit the unit started from; the judge sees the change since it
-	cmd  string // the tasks command
+	task    *Task
+	base    string // the commit the unit started from; the judge sees the change since it
+	cmd     string // the tasks command
+	ciRound int    // the CI round this unit answers, or 0
 }
 
 func (u unit) label() string {
@@ -323,7 +345,7 @@ func (u unit) prompt() string {
 }
 
 func attempt(ctx context.Context, c Config, r *Result, n int, spec string, checks []string, feedback string, u unit) *Attempt {
-	a := &Attempt{N: n}
+	a := &Attempt{N: n, CIRound: u.ciRound}
 	rec := &record.Record{
 		Schema: record.Schema, ID: lagniappe.NewID(time.Now()), Primitive: "dispatch", Action: "author",
 		StartedAt: time.Now().UTC(),
@@ -334,6 +356,11 @@ func attempt(ctx context.Context, c Config, r *Result, n int, spec string, check
 		a.Task, rec.Subject.Task = u.task.ID, u.task.ID // REQ-DTK-012
 	}
 	a.Record = rec
+	// Each of this attempt's events carries its attempt, task and CI round (REQ-FED-001).
+	event := func(e Event) {
+		e.Attempt, e.Task, e.CIRound = n, a.Task, u.ciRound
+		r.events.emit(e)
+	}
 	finish := func(status, problem string) *Attempt {
 		a.Status, a.Problem = status, problem
 		rec.EndedAt = time.Now().UTC()
@@ -349,6 +376,7 @@ func attempt(ctx context.Context, c Config, r *Result, n int, spec string, check
 
 	// Author run (REQ-DSP-007, REQ-DSP-008).
 	before, berr := c.Author.Budget(ctx)
+	event(Event{Kind: EventAuthor, Record: rec.ID, Engine: c.Author.ID()})
 	res, runErr := c.Author.Run(ctx, engine.Request{
 		Prompt: AuthorPrompt(c.SpecPath, spec, checks, u.prompt(), feedback), Dir: r.Worktree, Mode: engine.Edit,
 		AllowCommands: checks, Model: c.Model, Timeout: time.Duration(c.MaxMinutes) * time.Minute, Hooks: r.hooks, // every author run, CI rounds too
@@ -376,7 +404,8 @@ func attempt(ctx context.Context, c Config, r *Result, n int, spec string, check
 
 	// Gumbo runs the checks itself (REQ-DSP-011).
 	allPass := true
-	for _, line := range checks {
+	for i, line := range checks {
+		event(Event{Kind: EventCheck, Check: i + 1, Command: line})
 		res, out := runCheck(ctx, r.Worktree, line, c.CheckTimeout, c.RealHome)
 		a.Checks = append(a.Checks, res)
 		a.Outputs = append(a.Outputs, out)
@@ -410,6 +439,7 @@ func attempt(ctx context.Context, c Config, r *Result, n int, spec string, check
 	if len(bytes.TrimSpace(diff)) == 0 {
 		return finish("failed", "the author changed nothing")
 	}
+	event(Event{Kind: EventJudge, Engine: c.Judge.ID()})
 	out := lagniappe.Judge(ctx, c.Judge, c.Judge.Describe(ctx), lagniappe.Input{
 		SpecPath: filepath.ToSlash(c.SpecPath), Spec: spec, Task: u.prompt(), Diff: string(diff), Dir: r.Worktree, Timeout: c.JudgeTimeout,
 	})
@@ -417,6 +447,11 @@ func attempt(ctx context.Context, c Config, r *Result, n int, spec string, check
 	a.JudgeRec.Subject.Ref, a.JudgeRec.Subject.Task = r.Branch, a.Task
 	rec.Links = append(rec.Links, out.Record.ID)
 	rec.Verdict = out.Record.Verdict
+	decision := decisionNoVerdict
+	if out.Record.Verdict != nil {
+		decision = out.Record.Verdict.Decision
+	}
+	event(Event{Kind: EventVerdict, Record: out.Record.ID, Engine: c.Judge.ID(), Decision: decision})
 	if out.Approved {
 		return finish("approved", "")
 	}
