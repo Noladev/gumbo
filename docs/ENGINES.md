@@ -167,9 +167,9 @@ one `agy -p` or `claude -p` run in a throwaway repository, running a command its
 
 Two more findings from the same probes:
 
-- **Gumbo's guards reach a dispatch only through a plugin the person installed.** `gumbo dispatch`
-  passes neither engine a plugin or hook settings; the `no-verify` guard blocked a headless run here
-  only because the Gumbo plugin was installed for the user.
+- **A dispatch passes Gumbo's guards itself.** Claude Code gets them in per-run settings with
+  `onFailure: block`; Antigravity CLI loads no hooks from per-run settings, so a dispatch with it as
+  the author requires the Gumbo plugin.
 - **A check can reach the person's GitHub credential on Windows despite its own home folder.** Git
   for Windows sets its credential manager in the system git config, outside the home folder, so
   `git credential fill` inside a check returned a github.com token. `GIT_CONFIG_NOSYSTEM=1` closes

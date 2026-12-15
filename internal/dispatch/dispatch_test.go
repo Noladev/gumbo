@@ -18,14 +18,17 @@ import (
 // fake is an engine whose runs call do, and which answers with a canned verdict.
 type fake struct {
 	id      string
+	version string // what Describe reports
 	do      func(n int, req engine.Request) error
 	verdict string
 	reqs    []engine.Request
 	ws      []engine.Window
 }
 
-func (f *fake) ID() string                           { return f.id }
-func (f *fake) Describe(context.Context) engine.Info { return engine.Info{ID: f.id} }
+func (f *fake) ID() string { return f.id }
+func (f *fake) Describe(context.Context) engine.Info {
+	return engine.Info{ID: f.id, Version: f.version}
+}
 func (f *fake) Budget(context.Context) ([]engine.Window, error) {
 	return f.ws, nil
 }

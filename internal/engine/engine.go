@@ -43,6 +43,7 @@ type Request struct {
 	AllowCommands []string        // exact shell command lines the engine may run (Edit mode)
 	Model         string          // optional; the engine's default otherwise
 	Timeout       time.Duration   // 0 means 15 minutes
+	Hooks         []Hook          // run in the run's own settings; an engine that can't take them refuses the run
 }
 
 // Result is a run's normalized outcome.

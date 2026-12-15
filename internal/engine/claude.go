@@ -34,6 +34,9 @@ func (c *Claude) args(req Request) []string {
 	if req.Mode == ReadOnly {
 		args = append(args, "--disallowedTools", "Bash,PowerShell,Write,Edit,NotebookEdit")
 	}
+	if len(req.Hooks) > 0 {
+		args = append(args, "--settings", claudeHookSettings(req.Hooks)) // REQ-GRD-001
+	}
 	if len(req.Schema) > 0 {
 		args = append(args, "--json-schema", string(req.Schema))
 	}
