@@ -82,8 +82,9 @@ Usage:
                                                       secret scanning, push protection and private reporting;
                                                       --apply makes each change; never loosens a stricter rule
                                                       or setting; exit 0 ok, 1 the forge refused a change
-  gumbo history [--out FILE]                        a Markdown page of every dispatch pull request and its
-                                                      outcome, from the forge only; --out writes it to FILE
+  gumbo history [--json] [--out FILE]               a Markdown page of every dispatch pull request and its
+                                                      outcome, from the forge only; --out writes it to FILE;
+                                                      --json the dispatch feed of those pull requests instead
   gumbo feed                                          a JSON feed of what each local dispatch did, step by step,
                                                       from .gumbo/runs/ alone (schemas/dispatch-feed.v0.schema.json)
   gumbo statusline                                    Claude Code status line that records its allowance
@@ -568,10 +569,12 @@ func runLedger(args []string, w io.Writer) error {
 }
 
 // runHistory prints, or writes with --out, the page of dispatch pull requests
-// (SPEC-gumbo-history). It asks the forge only; it never reads run records (REQ-HIS-010).
+// (SPEC-gumbo-history), or with --json the dispatch feed of those pull requests (REQ-FED-010).
+// It asks the forge only; it never reads run records (REQ-HIS-010).
 func runHistory(args []string, w io.Writer) error {
 	fs := flag.NewFlagSet("history", flag.ContinueOnError)
 	out := fs.String("out", "", "write the page to this file and print only its path")
+	asJSON := fs.Bool("json", false, "print the dispatch feed of the pull requests in place of the page")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -582,7 +585,7 @@ func runHistory(args []string, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return history.Run(context.Background(), history.Config{Repo: dir, Forge: history.GitHub{}, Out: *out, W: w})
+	return history.Run(context.Background(), history.Config{Repo: dir, Forge: history.GitHub{}, Out: *out, JSON: *asJSON, W: w})
 }
 
 // runFeed prints the dispatch feed of the repository's run folders (SPEC-gumbo-feed). It reads

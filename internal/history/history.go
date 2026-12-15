@@ -1,6 +1,7 @@
 // Package history turns a repository's dispatch pull requests into one Markdown page
 // (SPEC-gumbo-history): every run and its outcome, with totals, from what the forge already
-// shows the public. It reads pull request data only, never run records (REQ-HIS-010).
+// shows the public. It reads pull request data only, never run records (REQ-HIS-010). With JSON
+// set it prints the dispatch feed of the same pull requests instead (SPEC-gumbo-feed, REQ-FED-010).
 package history
 
 import (
@@ -16,6 +17,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/Noladev/gumbo/internal/feed"
 )
 
 // BranchPrefix starts the head branch of every pull request a dispatch opens.
@@ -41,16 +44,25 @@ type Config struct {
 	Repo  string // the repository's directory; the forge is asked about it
 	Forge Forge
 	Out   string // "" prints the page; otherwise the page goes to this file
+	JSON  bool   // the dispatch feed in place of the page (REQ-FED-010)
 	W     io.Writer
 }
 
-// Run writes the page to c.W, or to c.Out and prints only that path (REQ-HIS-009).
+// Run writes the page to c.W, or to c.Out and prints only that path (REQ-HIS-009). With c.JSON
+// it writes the dispatch feed of the same pull requests in place of the page (REQ-FED-010).
 func Run(ctx context.Context, c Config) error {
 	prs, err := c.Forge.PullRequests(ctx, c.Repo)
 	if err != nil {
 		return fmt.Errorf("history: listing pull requests: %w", err)
 	}
 	page := Page(prs)
+	if c.JSON {
+		var b bytes.Buffer
+		if err := feed.Write(&b, Feed(prs)); err != nil {
+			return err
+		}
+		page = b.String()
+	}
 	if c.Out == "" {
 		_, err := io.WriteString(c.W, page)
 		return err
@@ -117,6 +129,18 @@ func Parse(p PR) Row {
 		r.CI = append(r.CI, strings.TrimSpace(m[1]))
 	}
 	return r
+}
+
+// Feed is the dispatch feed of the dispatch pull requests among prs, built from them alone
+// (REQ-FED-010): by pull request number, steps in the order of their evidence, no times.
+func Feed(prs []PR) *feed.Feed {
+	var pub []feed.PublicPR
+	for _, p := range prs {
+		if strings.HasPrefix(p.Head, BranchPrefix) {
+			pub = append(pub, feed.PublicPR{Number: p.Number, URL: p.URL, Head: p.Head, Outcome: outcome(p.State), Body: p.Body})
+		}
+	}
+	return feed.Public(pub)
 }
 
 func outcome(state string) string {

@@ -3,6 +3,7 @@ package history
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -134,5 +135,76 @@ func TestHistoryEmptyRepository(t *testing.T) {
 	page := Page(nil)
 	if !strings.Contains(page, "- Pull requests: 0\n") || !strings.HasSuffix(page, "|---|---|---|---|---|---|\n") {
 		t.Fatalf("empty page:\n%s", page)
+	}
+}
+
+// SPEC-gumbo-feed SCN-005. covers REQ-FED-010: --json prints the feed of the dispatch pull
+// requests, from the forge alone, in place of the page, with no times.
+func TestHistoryJSONFeed(t *testing.T) {
+	dir := t.TempDir()
+	runs := filepath.Join(dir, ".gumbo", "runs", "0abcdefghi")
+	if err := os.MkdirAll(runs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A run record the feed must not use.
+	if err := os.WriteFile(filepath.Join(runs, "r1.json"), []byte(`{"id":"r1","usage":{"input_tokens":424242}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	body := func(id string) string {
+		return strings.ReplaceAll(evidence("specs/a.md", "11", "## Attempt 1: approved", "## CI after push 1: passed"),
+			"# Dispatch 0abc:", "# Dispatch "+id+":") + "\r\n| CI check | Result |\r\n|---|---|\r\n| build | pass |\r\n"
+	}
+	f := &fakeForge{prs: []PR{
+		{Number: 5, URL: url + "5", Head: "gumbo/0closed00", State: "CLOSED", Body: body("0closed00")},
+		{Number: 3, URL: url + "3", Head: "gumbo/0merged00", State: "MERGED", Body: body("0merged00")},
+		{Number: 7, URL: url + "7", Head: "feature/by-hand", State: "MERGED", Body: body("0byhand00")},
+	}}
+	var out bytes.Buffer
+	if err := Run(context.Background(), Config{Repo: dir, Forge: f, JSON: true, W: &out}); err != nil {
+		t.Fatal(err)
+	}
+	if f.calls != 1 {
+		t.Fatalf("forge asked %d times", f.calls)
+	}
+	text := out.String()
+	if strings.Contains(text, "# Factory runs") || strings.Contains(text, "424242") || strings.Contains(text, `"at"`) {
+		t.Fatalf("not the feed alone:\n%s", text)
+	}
+	var got struct {
+		Schema     string `json:"schema"`
+		Source     string `json:"source"`
+		Dispatches []struct {
+			ID      string `json:"id"`
+			Outcome string `json:"outcome"`
+			Steps   []struct {
+				Kind string `json:"kind"`
+			} `json:"steps"`
+		} `json:"dispatches"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatalf("not JSON: %v\n%s", err, text)
+	}
+	var b strings.Builder
+	for _, d := range got.Dispatches {
+		b.WriteString(d.ID + " " + d.Outcome + ":")
+		for _, s := range d.Steps {
+			b.WriteString(" " + s.Kind)
+		}
+		b.WriteString("\n")
+	}
+	want := "0merged00 merged: author-started judge-started verdict ci-wait-started ci-wait-ended\n" +
+		"0closed00 closed: author-started judge-started verdict ci-wait-started ci-wait-ended\n"
+	if got.Schema != "gumbo.dispatch-feed/v0" || got.Source != "pull-requests" || b.String() != want {
+		t.Fatalf("feed %s %s:\n%s\nwant:\n%s", got.Schema, got.Source, b.String(), want)
+	}
+
+	// --out writes the feed in place of the page.
+	path := filepath.Join(dir, "docs", "feed.json")
+	out.Reset()
+	if err := Run(context.Background(), Config{Repo: dir, Forge: f, JSON: true, Out: path, W: &out}); err != nil {
+		t.Fatal(err)
+	}
+	if written, err := os.ReadFile(path); err != nil || !json.Valid(written) || out.String() != path+"\n" {
+		t.Fatalf("wrote %q (err %v), printed %q", written, err, out.String())
 	}
 }
