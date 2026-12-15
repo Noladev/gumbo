@@ -19,6 +19,7 @@ import (
 	"github.com/Noladev/gumbo/internal/clean"
 	"github.com/Noladev/gumbo/internal/dispatch"
 	"github.com/Noladev/gumbo/internal/engine"
+	"github.com/Noladev/gumbo/internal/feed"
 	"github.com/Noladev/gumbo/internal/history"
 	"github.com/Noladev/gumbo/internal/hook"
 	"github.com/Noladev/gumbo/internal/intake"
@@ -83,6 +84,8 @@ Usage:
                                                       or setting; exit 0 ok, 1 the forge refused a change
   gumbo history [--out FILE]                        a Markdown page of every dispatch pull request and its
                                                       outcome, from the forge only; --out writes it to FILE
+  gumbo feed                                          a JSON feed of what each local dispatch did, step by step,
+                                                      from .gumbo/runs/ alone (schemas/dispatch-feed.v0.schema.json)
   gumbo statusline                                    Claude Code status line that records its allowance
   gumbo budget                                        remaining allowance per engine, pool and window
   gumbo ledger [--runs DIR] [--since 168h]            what runs cost, per engine and per spec
@@ -128,6 +131,8 @@ func main() {
 		}
 	case "history":
 		err = runHistory(os.Args[2:], os.Stdout)
+	case "feed":
+		err = runFeed(os.Args[2:], os.Stdout)
 	case "statusline":
 		err = runStatusLine(os.Stdin, os.Stdout)
 	case "hook":
@@ -578,6 +583,28 @@ func runHistory(args []string, w io.Writer) error {
 		return err
 	}
 	return history.Run(context.Background(), history.Config{Repo: dir, Forge: history.GitHub{}, Out: *out, W: w})
+}
+
+// runFeed prints the dispatch feed of the repository's run folders (SPEC-gumbo-feed). It reads
+// .gumbo/runs/ alone: it never asks the forge and changes no file (REQ-FED-008).
+func runFeed(args []string, w io.Writer) error {
+	fs := flag.NewFlagSet("feed", flag.ContinueOnError)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("feed: unexpected argument %q", fs.Arg(0))
+	}
+	top, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		return fmt.Errorf("feed: run it inside a git repository: %v", err)
+	}
+	repo := filepath.FromSlash(strings.TrimSpace(string(top)))
+	f, err := feed.Local(filepath.Join(repo, ".gumbo", "runs"))
+	if err != nil {
+		return err
+	}
+	return feed.Write(w, f)
 }
 
 // runSetup plans the gumbo ruleset and safe settings for the current repository, or with
