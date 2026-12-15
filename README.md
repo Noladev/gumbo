@@ -128,6 +128,7 @@ interactive sessions too, set Claude Code's status line to `{"type": "command", 
 | `gumbo clean` | List, then with `--apply` remove, the worktrees and branches of dispatches whose pull request is merged or closed |
 | `gumbo ledger` | What runs cost, per engine and per spec |
 | `gumbo history` | A Markdown page of every dispatch pull request and its outcome |
+| `gumbo feed` | A JSON feed of what each local dispatch did, step by step, for views such as the kitchen |
 | `gumbo statusline` | A Claude Code status line that records its allowance |
 | `gumbo hook` | Guardrails for Claude Code and Antigravity hooks, such as blocking `git --no-verify` |
 | `gumbo pack` | Generate Gumbo's plugin for every host (for working on Gumbo itself) |
