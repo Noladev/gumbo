@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"flag"
@@ -130,7 +131,11 @@ func main() {
 	case "statusline":
 		err = runStatusLine(os.Stdin, os.Stdout)
 	case "hook":
-		err = runHook(os.Args[2:], os.Stdin, os.Stdout)
+		var code int
+		code, err = runHook(os.Args[2:], os.Stdin, os.Stdout, os.Stderr)
+		if err == nil && code != 0 {
+			os.Exit(code)
+		}
 	case "pack":
 		err = runPack(os.Args[2:])
 	case "record":
@@ -160,43 +165,86 @@ func main() {
 	}
 }
 
-// runHook never blocks a tool call because Gumbo itself failed: on any internal error it
-// reports on stderr and exits 0 with no decision, so the host applies normal permissions.
-func runHook(args []string, in io.Reader, out io.Writer) error {
+// runHook runs a guard and returns the exit code for the host. An after-tool guard never
+// blocks because Gumbo itself failed: it reports on stderr and exits 0 with nothing to say.
+// A before-tool guard fails closed: if it can't read, parse or answer its input, it blocks
+// the call with a reason naming the error (see failClosed).
+func runHook(args []string, in io.Reader, out, errOut io.Writer) (int, error) {
 	if len(args) < 1 {
-		return fmt.Errorf("hook: name a guard (have: %v)", hook.Names())
+		return 0, fmt.Errorf("hook: name a guard (have: %v)", hook.Names())
 	}
 	name := args[0]
 	guard, ok := hook.Lookup(name)
 	if !ok {
-		return fmt.Errorf("hook: unknown guard %q (have: %v)", name, hook.Names())
+		return 0, fmt.Errorf("hook: unknown guard %q (have: %v)", name, hook.Names())
 	}
 	host, rest := splitHost(args[1:])
 	if guard.After == nil && len(rest) > 0 {
-		return fmt.Errorf("hook: guard %q takes no arguments, got %q", name, rest)
+		return 0, fmt.Errorf("hook: guard %q takes no arguments, got %q", name, rest)
+	}
+	fail := func(err error) (int, error) {
+		if guard.After != nil {
+			fmt.Fprintln(errOut, "gumbo hook (no decision made):", err)
+			return 0, nil
+		}
+		return failClosed(hook.Host(host), err, out, errOut), nil
 	}
 	data, err := io.ReadAll(in)
 	if err != nil {
-		return failOpen(err)
+		return fail(fmt.Errorf("reading the hook input: %w", err))
 	}
 	ev, err := hook.Parse(data, hook.Host(host))
 	if err != nil {
-		return failOpen(err)
+		return fail(err)
+	}
+	if host == "" {
+		host = string(ev.Host)
 	}
 	var d hook.Decision
 	if guard.After != nil {
-		report, err := guard.After(ev, rest, os.Stderr)
+		report, err := guard.After(ev, rest, errOut)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "gumbo hook (nothing reported):", err)
+			fmt.Fprintln(errOut, "gumbo hook (nothing reported):", err)
 		}
 		d.Report = report
-	} else {
-		d = guard.Check(ev)
+	} else if d, err = checkSafely(guard, ev); err != nil {
+		return fail(err)
 	}
-	if err := hook.Respond(out, ev, d); err != nil {
-		return failOpen(err)
+	var buf bytes.Buffer
+	if err := hook.Respond(&buf, ev, d); err != nil {
+		return fail(err)
 	}
-	return nil
+	if _, err := out.Write(buf.Bytes()); err != nil {
+		return fail(err)
+	}
+	return 0, nil
+}
+
+// checkSafely runs a before-tool guard, turning a panic into an error so the call is
+// blocked rather than let through by a crashed hook.
+func checkSafely(guard hook.Guard, ev *hook.Event) (d hook.Decision, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("guard %q crashed: %v", guard.Name, r)
+		}
+	}()
+	return guard.Check(ev), nil
+}
+
+// failClosed blocks a tool call a before-tool guard couldn't decide, in the host's dialect:
+// Antigravity gets a deny decision naming the error and exit 0 (a failing hook lets the call
+// through there); Claude Code, or a host Gumbo can't tell, gets the reason on stderr and
+// exit 2, which blocks the call.
+func failClosed(host hook.Host, err error, out, errOut io.Writer) int {
+	reason := "Gumbo: the guard couldn't decide, so it blocked this call: " + err.Error()
+	if host == hook.Antigravity {
+		ev := &hook.Event{Host: hook.Antigravity, Name: "PreToolUse"}
+		if rerr := hook.Respond(out, ev, hook.Decision{Deny: true, Reason: reason}); rerr == nil {
+			return 0
+		}
+	}
+	fmt.Fprintln(errOut, reason)
+	return 2
 }
 
 // splitHost pulls --host out of a guard's arguments (before any "--"), leaving the rest
@@ -217,11 +265,6 @@ func splitHost(args []string) (host string, rest []string) {
 		}
 	}
 	return host, rest
-}
-
-func failOpen(err error) error {
-	fmt.Fprintln(os.Stderr, "gumbo hook (no decision made):", err)
-	return nil
 }
 
 func runPack(args []string) error {

@@ -84,7 +84,7 @@ Then the bullet reads as REQ-GRD-006 gives it
 
 ## Tasks
 
-- [ ] **TASK-1**: Make `gumbo hook` fail closed. Covers: REQ-GRD-003
+- [x] **TASK-1**: Make `gumbo hook` fail closed. Covers: REQ-GRD-003
 - [ ] **TASK-2**: Pass the guards to the author, check the plugin and the versions, and update the docs. Covers: REQ-GRD-001, REQ-GRD-002, REQ-GRD-004, REQ-GRD-005, REQ-GRD-006
 
 ## Ruling

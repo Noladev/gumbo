@@ -6,12 +6,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/Noladev/gumbo/internal/engine"
@@ -333,17 +336,74 @@ func TestHookPassesArgsAndNeverFails(t *testing.T) {
 	payload := `{"hook_event_name":"PostToolUse","tool_name":"Write","cwd":` + jsonString(cwd) +
 		`,"tool_input":{"file_path":` + jsonString(filepath.Join(cwd, "specs", "a.md")) + `}}`
 	var out bytes.Buffer
-	err := runHook([]string{"check-after-edit", "--host", "claude-code", "--paths", "specs", "--", "gumbo-no-such-command-x"}, strings.NewReader(payload), &out)
-	if err != nil || out.Len() != 0 {
-		t.Fatalf("err %v, out %q", err, out.String())
+	code, err := runHook([]string{"check-after-edit", "--host", "claude-code", "--paths", "specs", "--", "gumbo-no-such-command-x"}, strings.NewReader(payload), &out, io.Discard)
+	if err != nil || code != 0 || out.Len() != 0 {
+		t.Fatalf("err %v, code %d, out %q", err, code, out.String())
 	}
 	// A guard given bad arguments still answers, with nothing to report.
-	err = runHook([]string{"check-after-edit", "--host=claude-code"}, strings.NewReader(payload), &out)
-	if err != nil || out.Len() != 0 {
-		t.Fatalf("bad args: err %v, out %q", err, out.String())
+	code, err = runHook([]string{"check-after-edit", "--host=claude-code"}, strings.NewReader(payload), &out, io.Discard)
+	if err != nil || code != 0 || out.Len() != 0 {
+		t.Fatalf("bad args: err %v, code %d, out %q", err, code, out.String())
 	}
-	if err := runHook([]string{"no-verify", "--paths", "x"}, strings.NewReader(payload), &out); err == nil {
+	// An after-tool guard still fails open on input it can't parse.
+	code, err = runHook([]string{"check-after-edit", "--host=claude-code"}, strings.NewReader("{not json"), &out, io.Discard)
+	if err != nil || code != 0 || out.Len() != 0 {
+		t.Fatalf("bad input: err %v, code %d, out %q", err, code, out.String())
+	}
+	if _, err := runHook([]string{"no-verify", "--paths", "x"}, strings.NewReader(payload), &out, io.Discard); err == nil {
 		t.Fatal("no-verify accepted arguments")
+	}
+}
+
+// SPEC-gumbo-dispatch-guards SCN-003: a before-tool guard that can't decide blocks the call.
+// covers REQ-GRD-003
+func TestHookFailsClosed(t *testing.T) {
+	bad := "{not json"
+	var out, errOut bytes.Buffer
+	code, err := runHook([]string{"no-verify", "--host", "claude-code"}, strings.NewReader(bad), &out, &errOut)
+	if err != nil || code != 2 || out.Len() != 0 {
+		t.Fatalf("claude-code: code %d, err %v, out %q", code, err, out.String())
+	}
+	if !strings.Contains(errOut.String(), "invalid character") {
+		t.Fatalf("claude-code: stderr doesn't name the error: %q", errOut.String())
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code, err = runHook([]string{"no-verify", "--host", "antigravity"}, strings.NewReader(bad), &out, &errOut)
+	if err != nil || code != 0 {
+		t.Fatalf("antigravity: code %d, err %v", code, err)
+	}
+	var got struct{ Decision, Reason string }
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatalf("antigravity: output %q: %v", out.String(), err)
+	}
+	if got.Decision != "deny" || !strings.Contains(got.Reason, "invalid character") {
+		t.Fatalf("antigravity: %+v", got)
+	}
+
+	// A host Gumbo can't tell blocks too, and so does input it can't read.
+	out.Reset()
+	if code, _ := runHook([]string{"no-verify"}, strings.NewReader(`{"x":1}`), &out, io.Discard); code != 2 || out.Len() != 0 {
+		t.Fatalf("unknown host: code %d, out %q", code, out.String())
+	}
+	errOut.Reset()
+	if code, _ := runHook([]string{"no-verify", "--host", "claude-code"}, iotest.ErrReader(errors.New("pipe broke")), &out, &errOut); code != 2 || !strings.Contains(errOut.String(), "pipe broke") {
+		t.Fatalf("unreadable input: code %d, stderr %q", code, errOut.String())
+	}
+	// A deny it can't answer (outside PreToolUse) blocks as well.
+	skip := "--no-" + "verify"
+	payload := `{"hookEventName":"PostToolUse","toolCall":{"name":"run_command","args":{"CommandLine":"git commit ` + skip + `"}}}`
+	out.Reset()
+	if code, _ := runHook([]string{"no-verify", "--host", "antigravity"}, strings.NewReader(payload), &out, io.Discard); code != 0 || !strings.Contains(out.String(), `"deny"`) {
+		t.Fatalf("unanswerable: code %d, out %q", code, out.String())
+	}
+
+	// A guard with no objection still answers as before.
+	ok := `{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git status"}}`
+	out.Reset()
+	if code, err := runHook([]string{"no-verify", "--host", "claude-code"}, strings.NewReader(ok), &out, io.Discard); err != nil || code != 0 || out.Len() != 0 {
+		t.Fatalf("no objection: code %d, err %v, out %q", code, err, out.String())
 	}
 }
 
