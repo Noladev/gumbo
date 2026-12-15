@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -90,7 +91,41 @@ func IsolatedEnv(env []string, home, goos string, goEnv map[string]string) []str
 			out = append(out, k+"="+v)
 		}
 	}
-	return out
+	return noGitCredentials(out)
+}
+
+// noGitCredentials switches off git's general credential helper in env, and git's prompts.
+// The helper is cleared by one more entry in git's environment config, which git reads after every
+// config file, so system settings (such as Git for Windows' line endings) stay as they are and
+// GIT_CONFIG_NOSYSTEM is left alone (REQ-CEG-001). Prompts are turned off so that no check waits
+// for credentials (REQ-CEG-002).
+func noGitCredentials(env []string) []string {
+	n := 0
+	for _, kv := range env {
+		if k, v, _ := strings.Cut(kv, "="); strings.EqualFold(k, "GIT_CONFIG_COUNT") {
+			if c, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && c > 0 {
+				n = c
+			}
+		}
+	}
+	idx := strconv.Itoa(n)
+	replaced := map[string]bool{
+		"GIT_CONFIG_COUNT": true, "GIT_TERMINAL_PROMPT": true, "GCM_INTERACTIVE": true,
+		"GIT_CONFIG_KEY_" + idx: true, "GIT_CONFIG_VALUE_" + idx: true,
+	}
+	var out []string
+	for _, kv := range env {
+		if k, _, _ := strings.Cut(kv, "="); !replaced[strings.ToUpper(k)] {
+			out = append(out, kv)
+		}
+	}
+	return append(out,
+		"GIT_CONFIG_KEY_"+idx+"=credential.helper",
+		"GIT_CONFIG_VALUE_"+idx+"=",
+		"GIT_CONFIG_COUNT="+strconv.Itoa(n+1),
+		"GIT_TERMINAL_PROMPT=0",
+		"GCM_INTERACTIVE=never",
+	)
 }
 
 // windowsVolume is the drive (C:) or share (\\server\share) a Windows path starts with. Unlike

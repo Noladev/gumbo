@@ -65,7 +65,7 @@ Then the checks' bullet reads as REQ-CEG-003 gives it, in both, and the README t
 
 ## Tasks
 
-- [ ] **TASK-1**: Add the git entries to the check environment, and update the README and its spec text. Covers: REQ-CEG-001, REQ-CEG-002, REQ-CEG-003
+- [x] **TASK-1**: Add the git entries to the check environment, and update the README and its spec text. Covers: REQ-CEG-001, REQ-CEG-002, REQ-CEG-003
 
 ## Ruling
 

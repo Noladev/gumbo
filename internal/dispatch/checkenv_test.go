@@ -96,6 +96,60 @@ func TestIsolatedEnv(t *testing.T) {
 	}
 }
 
+// SPEC-gumbo-check-env-git SCN-001. Covers REQ-CEG-001, REQ-CEG-002.
+func TestIsolatedEnvNoGitHelperNoPrompt(t *testing.T) {
+	in := []string{"PATH=/bin", "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=core.autocrlf", "GIT_CONFIG_VALUE_0=false"}
+	for _, goos := range []string{"linux", "windows"} {
+		out := IsolatedEnv(in, "/tmp/gumbo-home-1", goos, nil)
+		m := envMap(out)
+		for k, want := range map[string]string{
+			"GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "core.autocrlf", "GIT_CONFIG_VALUE_0": "false",
+			"GIT_CONFIG_KEY_1": "credential.helper", "GIT_CONFIG_VALUE_1": "",
+			"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never",
+		} {
+			if v, ok := m[k]; !ok || v != want {
+				t.Errorf("%s: %s = %q (set %v), want %q", goos, k, v, ok, want)
+			}
+		}
+		if v, ok := m["GIT_CONFIG_NOSYSTEM"]; ok {
+			t.Errorf("%s: GIT_CONFIG_NOSYSTEM=%s", goos, v)
+		}
+		n := 0
+		for _, kv := range out {
+			if k, _, _ := strings.Cut(kv, "="); strings.EqualFold(k, "GIT_CONFIG_COUNT") {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("%s: GIT_CONFIG_COUNT appears %d times: %q", goos, n, out)
+		}
+	}
+	// With no count in the environment, the entry is at index 0.
+	m := envMap(IsolatedEnv([]string{"PATH=/bin"}, "/tmp/gumbo-home-1", "linux", nil))
+	if m["GIT_CONFIG_COUNT"] != "1" || m["GIT_CONFIG_KEY_0"] != "credential.helper" || m["GIT_CONFIG_VALUE_0"] != "" {
+		t.Errorf("no count: %v", m)
+	}
+}
+
+// SPEC-gumbo-check-env-git SCN-002. Covers REQ-CEG-001.
+func TestCheckGitFindsNoHelper(t *testing.T) {
+	tempHere(t)
+	dir := t.TempDir()
+	run(t, dir, "git", "init", "-q")
+	run(t, dir, "git", "config", "credential.helper", "store")
+	res, out := runCheck(context.Background(), dir, "git config --get-all credential.helper && echo GUMBO-END", time.Minute, false)
+	if res.ExitCode != 0 {
+		t.Fatalf("exit %d: %s", res.ExitCode, out)
+	}
+	lines := strings.Split(strings.ReplaceAll(out, "\r\n", "\n"), "\n")
+	if len(lines) < 2 || strings.TrimSpace(lines[len(lines)-1]) != "GUMBO-END" {
+		t.Fatalf("output: %q", out)
+	}
+	if last := lines[len(lines)-2]; last != "" {
+		t.Errorf("the last helper git found is %q, want the empty string; output %q", last, out)
+	}
+}
+
 // tempHere points the temporary folder at a fresh directory, where Gumbo makes check homes.
 func tempHere(t *testing.T) string {
 	t.Helper()
