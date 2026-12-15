@@ -79,6 +79,8 @@ Windows. Other engines come later (see [ENGINES.md](ENGINES.md)).
 - **`gumbo init`:** a project's checks, tasks command and agent instructions, scaffolded (#58).
 - **Batches that stack:** issues of one batch built on each other in order, instead of all from
   the same commit (#59); intake retries on a transient forge error (#60).
+- **A dispatch feed** for views such as the kitchen, a sibling project: `events.jsonl` from
+  dispatch, `gumbo feed` locally and `gumbo history --json` from public pull requests (#77).
 
 ## Later
 
