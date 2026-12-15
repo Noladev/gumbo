@@ -56,6 +56,7 @@ type Config struct {
 	JudgeTimeout time.Duration // 0 means 10 minutes
 	Model        string        // optional author model
 	Log          io.Writer     // progress for the person; may be nil
+	Gumbo        string        // the gumbo executable the author's guards run; "" means the running one
 
 	// Pull requests (SPEC-gumbo-dispatch-pr).
 	PR        bool
@@ -100,6 +101,11 @@ type Result struct {
 	PR       string // the pull request's URL
 	PRReady  bool   // marked ready for review
 	CI       []*CIWait
+
+	// The before-tool guards active for the author, and where they came from (REQ-GRD-005).
+	Guards      []string
+	GuardSource string
+	hooks       []engine.Hook // the guards the author's runs get in their settings
 }
 
 // Run performs a dispatch. An error means something broke in Gumbo or git, not that the
@@ -161,8 +167,12 @@ func Run(ctx context.Context, c Config) (*Result, error) {
 	if err != nil {
 		return refuse("spec %s isn't committed at the base", c.SpecPath)
 	}
+	// The author's guards, before anything else runs (SPEC-gumbo-dispatch-guards).
+	var why string
+	if r.hooks, why = authorGuards(ctx, c, r); why != "" {
+		return refuse("%s", why)
+	}
 	if c.PR {
-		var why string
 		if r.PRBase, why = prSetup(ctx, c); why != "" {
 			return refuse("%s", why)
 		}
@@ -341,7 +351,7 @@ func attempt(ctx context.Context, c Config, r *Result, n int, spec string, check
 	before, berr := c.Author.Budget(ctx)
 	res, runErr := c.Author.Run(ctx, engine.Request{
 		Prompt: AuthorPrompt(c.SpecPath, spec, checks, u.prompt(), feedback), Dir: r.Worktree, Mode: engine.Edit,
-		AllowCommands: checks, Model: c.Model, Timeout: time.Duration(c.MaxMinutes) * time.Minute,
+		AllowCommands: checks, Model: c.Model, Timeout: time.Duration(c.MaxMinutes) * time.Minute, Hooks: r.hooks, // every author run, CI rounds too
 	})
 	if after, aerr := c.Author.Budget(ctx); berr == nil && aerr == nil && (before != nil || after != nil) {
 		rec.Budget = &record.Budget{Before: entries(before), After: entries(after)}
@@ -645,6 +655,7 @@ func Evidence(c Config, r *Result) string {
 	}
 	fmt.Fprintf(&b, "- Spec: `%s`\n- Base: `%s`\n- Branch: `%s`\n- Worktree: `%s`\n", filepath.ToSlash(c.SpecPath), r.Base, r.Branch, filepath.ToSlash(wt))
 	fmt.Fprintf(&b, "- Author: %s; judge: %s\n- Checks locked: `%s` (SHA-256 `%s`)\n", c.Author.ID(), c.Judge.ID(), ChecksFile, r.Hash)
+	b.WriteString(guardsLine(r))
 	if r.PR != "" {
 		fmt.Fprintf(&b, "- Pull request: %s into `%s`\n", r.PR, r.PRBase)
 	}

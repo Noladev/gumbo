@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -495,5 +496,102 @@ func TestStatusLineKeepsWindowsItDoesntReport(t *testing.T) {
 	if err != nil || len(ws) != 2 || ws[0].Window != "5h" || ws[0].RemainingPct != 90 || !ws[0].AsOf.Equal(t2) ||
 		ws[1].Window != "weekly" || ws[1].RemainingPct != 10 || !ws[1].AsOf.Equal(t1) {
 		t.Fatalf("budget %+v, %v", ws, err)
+	}
+}
+
+// covers REQ-GRD-001
+func TestClaudeGetsHooksInPerRunSettings(t *testing.T) {
+	exe := filepath.Join(t.TempDir(), "gumbo dir", "gumbo.exe")
+	args := (&Claude{}).args(Request{Prompt: "p", Mode: Edit, Hooks: []Hook{{
+		Event: "PreToolUse", Tools: []string{"Bash", "PowerShell"}, Command: exe,
+		Args: []string{"hook", "no-verify", "--host", "claude-code"}, Timeout: 10,
+	}}})
+	var settings string
+	for i, a := range args {
+		if a == "--settings" && i+1 < len(args) {
+			settings = args[i+1]
+		}
+	}
+	var got struct {
+		Hooks map[string][]struct {
+			Matcher string `json:"matcher"`
+			Hooks   []struct {
+				Type      string   `json:"type"`
+				Command   string   `json:"command"`
+				Args      []string `json:"args"`
+				OnFailure string   `json:"onFailure"`
+				Timeout   int      `json:"timeout"`
+			} `json:"hooks"`
+		} `json:"hooks"`
+	}
+	if err := json.Unmarshal([]byte(settings), &got); err != nil {
+		t.Fatalf("settings %q: %v", settings, err)
+	}
+	g := got.Hooks["PreToolUse"]
+	if len(g) != 1 || g[0].Matcher != "Bash|PowerShell" || len(g[0].Hooks) != 1 {
+		t.Fatalf("settings: %s", settings)
+	}
+	h := g[0].Hooks[0]
+	if h.Type != "command" || h.Command != exe || strings.Join(h.Args, " ") != "hook no-verify --host claude-code" ||
+		h.OnFailure != "block" || h.Timeout != 10 || strings.ContainsAny(settings, "\r\n") {
+		t.Fatalf("hook: %+v", h)
+	}
+	if got := strings.Join((&Claude{}).args(Request{Prompt: "p", Mode: Edit}), " "); strings.Contains(got, "--settings") {
+		t.Errorf("settings without hooks: %s", got)
+	}
+}
+
+// Antigravity CLI would ignore hooks in per-run settings, so a run given some never starts.
+// covers REQ-GRD-002
+func TestAntigravityRefusesPerRunHooks(t *testing.T) {
+	_, err := (&Antigravity{Bin: "agy-that-must-not-run"}).Run(context.Background(), Request{Prompt: "p", Hooks: []Hook{{Event: "PreToolUse"}}})
+	if err == nil || !strings.Contains(err.Error(), "plugin") {
+		t.Fatalf("err %v", err)
+	}
+}
+
+// covers REQ-GRD-002
+func TestParsePluginList(t *testing.T) {
+	cases := []struct {
+		name, out string
+		on        bool
+		bad       bool
+	}{
+		{"text disabled", "Installed plugins:\n  gumbo@local  0.0.1  disabled\n  other  1.0  enabled\n", false, false},
+		{"text enabled", "gumbo (0.0.1) - enabled\nother (1.0) - disabled\n", true, false},
+		{"block", "gumbo\n  version: 0.0.1\n  status: Disabled\nother\n  status: enabled\n", false, false},
+		{"missing", "other  1.0  enabled\n", false, false},
+		{"unclear", "gumbo  0.0.1\n", false, true},
+		{"json", `[{"name":"gumbo","enabled":true}]`, true, false},
+		{"json wrapped", `{"plugins":[{"name":"gumbo","status":"disabled"}]}`, false, false},
+		{"not gumbo-extra", "gumbo-extra  enabled\n", false, false},
+	}
+	for _, c := range cases {
+		on, err := parsePluginList([]byte(c.out), "gumbo")
+		if on != c.on || (err != nil) != c.bad {
+			t.Errorf("%s: on %v, err %v", c.name, on, err)
+		}
+	}
+}
+
+// covers REQ-GRD-004
+func TestVersionProblem(t *testing.T) {
+	cases := []struct {
+		id, version, want string
+	}{
+		{"claude-code", "2.1.337 (Claude Code)", ""},
+		{"claude-code", "2.2.0 (Claude Code)", ""},
+		{"claude-code", "2.1.300 (Claude Code)", "2.1.300; Gumbo's guards were probed on 2.1.337"},
+		{"claude-code", "", "couldn't read claude-code's version; Gumbo's guards need 2.1.337"},
+		{"antigravity", "agy version 1.5.31", ""},
+		{"antigravity", "1.5.4", "1.5.4"},
+		{"antigravity", "1.10.0", ""},
+		{"other", "", ""},
+	}
+	for _, c := range cases {
+		got := VersionProblem(c.id, c.version)
+		if (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
+			t.Errorf("%s %q: %q, want %q", c.id, c.version, got, c.want)
+		}
 	}
 }
