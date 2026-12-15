@@ -127,7 +127,7 @@ interactive sessions too, set Claude Code's status line to `{"type": "command", 
 | `gumbo intake` | Dispatch the oldest approved issue that names a spec, and report back on it |
 | `gumbo clean` | List, then with `--apply` remove, the worktrees and branches of dispatches whose pull request is merged or closed |
 | `gumbo ledger` | What runs cost, per engine and per spec |
-| `gumbo history` | A Markdown page of every dispatch pull request and its outcome |
+| `gumbo history` | A Markdown page of every dispatch pull request and its outcome; `--json` the dispatch feed of those pull requests |
 | `gumbo feed` | A JSON feed of what each local dispatch did, step by step, for views such as the kitchen |
 | `gumbo statusline` | A Claude Code status line that records its allowance |
 | `gumbo hook` | Guardrails for Claude Code and Antigravity hooks, such as blocking `git --no-verify` |
