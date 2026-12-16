@@ -62,9 +62,11 @@ Usage:
                                                       failures back to the author at most twice;
                                                       --ci-ignore names CI checks it doesn't wait for;
                                                       exit 0 ready, 1 not ready, 2 not started
-  gumbo checks [--run]                                print the commands in .gumbo/checks and their lock hash;
+  gumbo checks [--run [--locked SHA]]                 print the commands in .gumbo/checks and their lock hash;
                                                       --run runs them as a dispatch does, in the repo's top level;
+                                                      --locked runs none unless the list still has that hash;
                                                       exit 0 listed or all passed, 1 a check failed, 2 no checks
+                                                      or a changed list
   gumbo intake --author ID --judge ID [--label approved] [--limit 1] [--max-minutes 30]
                [--min-remaining PCT] [--ci-minutes 30] [--ci-ignore NAME,NAME] [--model M]
                                                       dispatch the oldest approved issue naming a spec, with --pr,
@@ -668,6 +670,7 @@ func runChecks(args []string, w io.Writer) (int, error) {
 	fs := flag.NewFlagSet("checks", flag.ContinueOnError)
 	run := fs.Bool("run", false, "run every check in the repository's top level")
 	realHome := fs.Bool("real-home", false, "run the checks with your own home folder and environment, not a home folder of their own without credential variables")
+	locked := fs.String("locked", "", "with --run, the SHA-256 the check list must have; if it differs, no check runs and the exit status is 2")
 	if err := fs.Parse(args); err != nil {
 		return 0, err
 	}
@@ -678,7 +681,7 @@ func runChecks(args []string, w io.Writer) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	return dispatch.Checks(context.Background(), dir, *run, *realHome, 0, w)
+	return dispatch.Checks(context.Background(), dir, *run, *realHome, *locked, 0, w)
 }
 
 // runDispatch builds one spec on a fresh branch and reports where the evidence is

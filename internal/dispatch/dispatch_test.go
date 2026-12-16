@@ -132,7 +132,7 @@ func TestDispatchApproved(t *testing.T) {
 		t.Fatalf("code %d, attempts %+v", r.Code, r.Attempts)
 	}
 	req := author.reqs[0]
-	if req.Mode != engine.Edit || req.Dir != r.Worktree || len(req.AllowCommands) != 1 || req.AllowCommands[0] != passCheck ||
+	if req.Mode != engine.Edit || req.Dir != r.Worktree || len(req.AllowCommands) != 1 || req.AllowCommands[0] != AuthorCommand(r.Hash, false) ||
 		!strings.Contains(req.Prompt, "# A spec in any format\nMake pass.txt.") || !strings.Contains(req.Prompt, "specs/a.md") ||
 		req.Timeout != 30*time.Minute {
 		t.Fatalf("author request: %+v", req)
