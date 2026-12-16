@@ -12,9 +12,15 @@ import (
 
 // fakeForge keeps one repository's rulesets in memory and can refuse a save.
 type fakeForge struct {
-	repo     Repo
-	writers  []string
+	repo    Repo
+	writers []string
+	// checks reported on the head commit of the one pull request into the default branch, unless
+	// pulls is set: then pulls are the pull requests' head commits, most recently updated first,
+	// and commits holds the checks that reported on each commit, pull request or not.
 	checks   []string
+	pulls    []string
+	commits  map[string][]string
+	looked   []string // commits whose checks were read, in order
 	rulesets []Ruleset
 	refuse   int // refuse the nth save (1-based); 0 refuses none
 	saves    int
@@ -32,8 +38,22 @@ func (f *fakeForge) ChangeSetting(_ context.Context, _ string, k Setting) error 
 
 func (f *fakeForge) Repo(context.Context, string) (Repo, error)        { return f.repo, nil }
 func (f *fakeForge) Writers(context.Context, string) ([]string, error) { return f.writers, nil }
-func (f *fakeForge) Checks(context.Context, string, string) ([]string, error) {
-	return f.checks, nil
+func (f *fakeForge) PullRequests(_ context.Context, _, base string, limit int) ([]string, error) {
+	if base != f.repo.DefaultBranch {
+		return nil, fmt.Errorf("pull requests into %s, not the default branch", base)
+	}
+	heads := f.pulls
+	if heads == nil && f.checks != nil {
+		heads = []string{"pr-head"}
+	}
+	return heads[:min(limit, len(heads))], nil
+}
+func (f *fakeForge) CommitChecks(_ context.Context, _, sha string) ([]string, error) {
+	f.looked = append(f.looked, sha)
+	if f.pulls == nil && sha == "pr-head" {
+		return f.checks, nil
+	}
+	return f.commits[sha], nil
 }
 func (f *fakeForge) Rulesets(context.Context, string) ([]Ruleset, error) {
 	var out []Ruleset
@@ -261,12 +281,73 @@ func TestSetupWhatCantBeSetYet(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d:\n%s", code, out)
 	}
-	contains(t, out, "no status check reported on main's latest commit", "checks can be required once CI has run")
+	contains(t, out, "no status check reported on the head commit of any of the 30 most recently updated pull requests into main",
+		"checks can be required once CI has run on a pull request")
 	if strings.Contains(out, "status checks to pass") {
 		t.Errorf("required a check when none reported:\n%s", out)
 	}
 	if r := noCI.gumbo(t); r.Checks != nil {
 		t.Errorf("checks rule %+v, want none", r.Checks)
+	}
+
+	// Pull requests without checks, and a default branch whose commit has some, still require none:
+	// only the 30 most recently updated pull requests count.
+	var pulls []string
+	for i := range 40 {
+		pulls = append(pulls, fmt.Sprintf("pr-%d", i))
+	}
+	quiet := &fakeForge{repo: publicRepo(), writers: []string{"ana", "ben"}, pulls: pulls,
+		commits: map[string][]string{"main-head": {"test"}, "pr-35": {"test"}}}
+	out, _ = run(t, quiet, false)
+	contains(t, out, "checks can be required once CI has run on a pull request")
+	if strings.Contains(out, "status checks to pass") {
+		t.Errorf("required a check that reported on no recent pull request:\n%s", out)
+	}
+	if len(quiet.looked) != 30 {
+		t.Errorf("looked at %d commits, want the 30 most recently updated pull requests' heads", len(quiet.looked))
+	}
+}
+
+// SPEC-gumbo-setup SCN-005.
+// covers REQ-SET-006
+func TestSetupTakesChecksFromPullRequests(t *testing.T) {
+	f := &fakeForge{repo: publicRepo(), writers: []string{"ana", "ben"},
+		// The most recently updated pull request has no check yet; the next one reported test
+		// (twice: a failed run and its rerun count alike) and build; an older one reported lint.
+		pulls: []string{"pr-3", "pr-2", "pr-1"},
+		commits: map[string][]string{
+			"pr-2":      {"test", "build", "test"},
+			"pr-1":      {"lint"},
+			"main-head": {"test", "build", "update-go_modules-graph"},
+		}}
+	out, code := run(t, f, false)
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	contains(t, out, "  - require status checks to pass, with the branch up to date: build, test")
+	if strings.Contains(out, "update-go_modules-graph") || strings.Contains(out, "lint") {
+		t.Errorf("required a check that didn't report on the latest pull request with checks:\n%s", out)
+	}
+	if !slices.Equal(f.looked, []string{"pr-3", "pr-2"}) {
+		t.Errorf("read checks on %v, want the pull requests' heads up to the first with checks", f.looked)
+	}
+
+	if _, code := run(t, f, true); code != 0 {
+		t.Fatalf("apply exited %d", code)
+	}
+	r := f.gumbo(t)
+	var got []string
+	for _, c := range r.Checks.Contexts {
+		got = append(got, c.Context)
+	}
+	if !r.Checks.Strict || !slices.Equal(got, []string{"build", "test"}) {
+		t.Errorf("checks rule %+v, want build and test with the branch up to date", r.Checks)
+	}
+
+	out, _ = run(t, f, false)
+	contains(t, out, "already in place")
+	if strings.Contains(out, "require check") || strings.Contains(out, "status checks to pass") {
+		t.Errorf("a second setup planned a change to the required checks:\n%s", out)
 	}
 }
 

@@ -112,8 +112,12 @@ type Forge interface {
 	Repo(ctx context.Context, dir string) (Repo, error)
 	// Writers returns everyone with write access or more.
 	Writers(ctx context.Context, dir string) ([]string, error)
-	// Checks returns the name of every status check that reported on the branch's latest commit.
-	Checks(ctx context.Context, dir, branch string) ([]string, error)
+	// PullRequests returns the head commit of each of the most recently updated pull requests,
+	// open or closed, into the branch: at most limit of them, the most recently updated first.
+	PullRequests(ctx context.Context, dir, base string, limit int) ([]string, error)
+	// CommitChecks returns the name of every status check that reported on the commit, whatever
+	// its result.
+	CommitChecks(ctx context.Context, dir, sha string) ([]string, error)
 	// Rulesets returns the repository's own branch rulesets, with their rules.
 	Rulesets(ctx context.Context, dir string) ([]Ruleset, error)
 	// SaveRuleset creates the ruleset when its ID is 0, or replaces it, and returns its ID.
@@ -148,8 +152,40 @@ func (p Plan) Final() Ruleset {
 	return r
 }
 
+// PullRequestsLooked is how many of the most recently updated pull requests setup looks at for
+// the checks to require (REQ-SET-006).
+const PullRequestsLooked = 30
+
+// PullRequestChecks returns the status checks that reported on the head commit of the most
+// recently updated pull request into the branch that has any, among its PullRequestsLooked most
+// recently updated ones, or none. Checks come from a pull request, not the branch itself, because
+// a job that runs only on pushes to the branch never reports on a pull request, and requiring it
+// would block every merge (REQ-SET-006, REQ-SET-012).
+func PullRequestChecks(ctx context.Context, f Forge, dir, branch string) ([]string, error) {
+	heads, err := f.PullRequests(ctx, dir, branch, PullRequestsLooked)
+	if err != nil {
+		return nil, fmt.Errorf("listing pull requests into %s: %w", branch, err)
+	}
+	if len(heads) > PullRequestsLooked {
+		heads = heads[:PullRequestsLooked]
+	}
+	for _, sha := range heads {
+		if sha = strings.TrimSpace(sha); sha == "" {
+			continue
+		}
+		checks, err := f.CommitChecks(ctx, dir, sha)
+		if err != nil {
+			return nil, fmt.Errorf("listing checks on commit %s: %w", sha, err)
+		}
+		if checks = sortedUnique(checks); len(checks) > 0 {
+			return checks, nil
+		}
+	}
+	return nil, nil
+}
+
 // MakePlan plans the gumbo ruleset for a repository from its writers, the checks that reported
-// on its default branch and its existing rulesets.
+// on a recent pull request into its default branch and its existing rulesets.
 func MakePlan(repo Repo, writers, checks []string, rulesets []Ruleset) Plan {
 	var p Plan
 	if repo.Private && !repo.RulesetsOffered { // REQ-SET-010
@@ -245,8 +281,9 @@ func MakePlan(repo Repo, writers, checks []string, rulesets []Ruleset) Plan {
 	// REQ-SET-006, REQ-SET-012
 	checks = sortedUnique(checks)
 	if len(checks) == 0 {
-		p.Notes = append(p.Notes, "no status check reported on "+branch+"'s latest commit, so the ruleset requires none; "+
-			"checks can be required once CI has run (run gumbo setup again then)")
+		p.Notes = append(p.Notes, fmt.Sprintf("no status check reported on the head commit of any of the %d most recently updated "+
+			"pull requests into %s, so the ruleset requires none; checks can be required once CI has run on a pull request "+
+			"(run gumbo setup again then)", PullRequestsLooked, branch))
 	} else {
 		if cur.Checks == nil {
 			add("require status checks to pass, with the branch up to date: "+strings.Join(checks, ", "), func(r *Ruleset) {
@@ -313,9 +350,9 @@ func Run(ctx context.Context, c Config) (int, error) {
 		if err != nil {
 			return 0, fmt.Errorf("setup: listing people with write access: %w", err)
 		}
-		checks, err := c.Forge.Checks(ctx, c.Repo, repo.DefaultBranch)
+		checks, err := PullRequestChecks(ctx, c.Forge, c.Repo, repo.DefaultBranch)
 		if err != nil {
-			return 0, fmt.Errorf("setup: listing checks on %s: %w", repo.DefaultBranch, err)
+			return 0, fmt.Errorf("setup: %w", err)
 		}
 		rulesets, err := c.Forge.Rulesets(ctx, c.Repo)
 		if err != nil {
