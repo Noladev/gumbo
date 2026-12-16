@@ -61,19 +61,18 @@ The author and the checks run as your own operating-system account, and the chec
 author wrote. What narrows that risk today:
 
 - **Only approved work starts a run.** `gumbo intake` takes only issues a maintainer approved.
-- **The author can't run commands other than the locked checks.** Its tools are limited to
-  editing files and running the commands in `.gumbo/checks`.
+- **The author can run only Gumbo's check runner.** Its tools are limited to editing files and
+  running `gumbo checks --run`, which runs the locked checks the way Gumbo does and refuses if the
+  check list changed.
 - **AI API keys are removed** from the author's and the checks' environment.
 - **The checks Gumbo runs get a home folder of their own** and no credential variables, and git in
   a check has its general credential helper switched off, so code the author wrote doesn't find
   your SSH keys, GitHub login or cloud credentials where tools look for them. This isn't a
   sandbox: a file named by its full path can still be read, a program can still ask your operating
-  system's credential store directly, and the network is open. The author's own runs of the
-  checks, during its turn, still use your environment.
+  system's credential store directly, and the network is open.
 - **The judge can't change files.** It reads the spec and the diff, and only answers.
 
-Sending the author's runs of the checks through the same environment, and sandboxing, are planned:
-see [docs/ROADMAP.md](docs/ROADMAP.md).
+Sandboxing is planned: see [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Within the terms
 

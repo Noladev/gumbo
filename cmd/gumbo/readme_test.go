@@ -329,11 +329,13 @@ func TestReadmeWhatRunsOnYourMachine(t *testing.T) {
 		{"REQ-POS-007", "a file named by its full path can still be read, a program can still ask your operating system's credential store directly, and the network is open."},
 		// covers REQ-POS-008
 		{"REQ-POS-008", "Only approved work starts a run."},
-		{"REQ-POS-008", "The author can't run commands other than the locked checks."},
+		// worded as SPEC-gumbo-author-checks REQ-ACK-005 has it
+		{"REQ-POS-008", "The author can run only Gumbo's check runner."},
 		{"REQ-POS-008", "AI API keys are removed** from the author's and the checks' environment."},
 		{"REQ-POS-008", "The judge can't change files."},
 		// covers REQ-POS-009
-		{"REQ-POS-009", "Sending the author's runs of the checks through the same environment, and sandboxing, are planned"},
+		// worded as SPEC-gumbo-author-checks REQ-ACK-006 has it
+		{"REQ-POS-009", "Sandboxing is planned: see"},
 		{"REQ-POS-009", "](docs/ROADMAP.md)"},
 	} {
 		if !strings.Contains(sec, c.phrase) {
@@ -342,8 +344,9 @@ func TestReadmeWhatRunsOnYourMachine(t *testing.T) {
 	}
 }
 
-// checksHomeBullet is the bullet on the checks' home folder, as REQ-CEG-003 gives it.
-const checksHomeBullet = "- **The checks Gumbo runs get a home folder of their own** and no credential variables, and git in a check has its general credential helper switched off, so code the author wrote doesn't find your SSH keys, GitHub login or cloud credentials where tools look for them. This isn't a sandbox: a file named by its full path can still be read, a program can still ask your operating system's credential store directly, and the network is open. The author's own runs of the checks, during its turn, still use your environment. - **The judge can't change files.**"
+// checksHomeBullet is the bullet on the checks' home folder, as REQ-CEG-003 gives it, ending at
+// "and the network is open." as SPEC-gumbo-author-checks REQ-ACK-006 has it.
+const checksHomeBullet = "- **The checks Gumbo runs get a home folder of their own** and no credential variables, and git in a check has its general credential helper switched off, so code the author wrote doesn't find your SSH keys, GitHub login or cloud credentials where tools look for them. This isn't a sandbox: a file named by its full path can still be read, a program can still ask your operating system's credential store directly, and the network is open. - **The judge can't change files.**"
 
 // SPEC-gumbo-check-env-git SCN-003. Covers REQ-CEG-003.
 func TestReadmeChecksHomeBullet(t *testing.T) {
@@ -360,5 +363,47 @@ func TestReadmeChecksHomeBullet(t *testing.T) {
 	}
 	if spec := strings.Join(strings.Fields(string(b)), " "); !strings.Contains(spec, checksHomeBullet) {
 		t.Error("SPEC-gumbo-readme-micro's checks bullet isn't REQ-CEG-003's")
+	}
+}
+
+// authorRunsBullet is the bullet on what the author may run, as REQ-ACK-005 gives it.
+const authorRunsBullet = "- **The author can run only Gumbo's check runner.** Its tools are limited to editing files and running `gumbo checks --run`, which runs the locked checks the way Gumbo does and refuses if the check list changed. - **AI API keys are removed**"
+
+// sandboxPlanned is the paragraph after the bullets, as REQ-ACK-006 gives it.
+const sandboxPlanned = "- **The judge can't change files.** It reads the spec and the diff, and only answers. Sandboxing is planned: see [docs/ROADMAP.md](docs/ROADMAP.md)."
+
+// SPEC-gumbo-author-checks SCN-004. Covers REQ-ACK-005, REQ-ACK-006.
+func TestReadmeAuthorRunsOnlyChecks(t *testing.T) {
+	sec, ok := readmeSection(readREADME(t), "What runs on your machine")
+	if !ok {
+		t.Fatal("README has no section titled \"What runs on your machine\"")
+	}
+	spec := strings.Join(strings.Fields(readRepoFile(t, "specs/gumbo-readme-micro.md")), " ")
+	for _, c := range []struct{ req, text string }{
+		// covers REQ-ACK-005
+		{"REQ-ACK-005", authorRunsBullet},
+		// covers REQ-ACK-006
+		{"REQ-ACK-006", "and the network is open. - **The judge can't change files.**"},
+		{"REQ-ACK-006", sandboxPlanned},
+	} {
+		if !strings.Contains(sec, c.text) {
+			t.Errorf("%s: the README doesn't say %q", c.req, c.text)
+		}
+		if !strings.Contains(spec, c.text) {
+			t.Errorf("%s: SPEC-gumbo-readme-micro doesn't say %q", c.req, c.text)
+		}
+	}
+	// covers REQ-ACK-005, REQ-ACK-006: the old wording is gone from both.
+	for _, old := range []string{
+		"The author can't run commands other than the locked checks.",
+		"The author's own runs of the checks, during its turn, still use your environment.",
+		"Sending the author's runs of the checks through the same environment",
+	} {
+		if strings.Contains(sec, old) {
+			t.Errorf("the README still says %q", old)
+		}
+		if strings.Contains(spec, old) {
+			t.Errorf("SPEC-gumbo-readme-micro still says %q", old)
+		}
 	}
 }
