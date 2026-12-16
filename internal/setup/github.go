@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -72,20 +73,26 @@ func (GitHub) Writers(ctx context.Context, dir string) ([]string, error) {
 	return strings.Fields(string(out)), nil
 }
 
-func (GitHub) Checks(ctx context.Context, dir, branch string) ([]string, error) {
-	out, err := gh(ctx, dir, nil, "api", "repos/{owner}/{repo}/git/ref/heads/"+branch, "--jq", ".object.sha")
-	if err != nil {
-		if strings.Contains(err.Error(), "HTTP 404") || strings.Contains(err.Error(), "HTTP 409") {
-			return nil, nil // no commit yet, so no check has reported
-		}
-		return nil, err
-	}
-	sha := strings.TrimSpace(string(out))
-	runs, err := gh(ctx, dir, nil, "api", "--paginate", "repos/{owner}/{repo}/commits/"+sha+"/check-runs?per_page=100", "--jq", ".check_runs[].name")
+func (GitHub) PullRequests(ctx context.Context, dir, base string, limit int) ([]string, error) {
+	q := url.Values{}
+	q.Set("base", base)
+	q.Set("state", "all")
+	q.Set("sort", "updated")
+	q.Set("direction", "desc")
+	q.Set("per_page", strconv.Itoa(limit))
+	out, err := gh(ctx, dir, nil, "api", "repos/{owner}/{repo}/pulls?"+q.Encode(), "--jq", ".[].head.sha")
 	if err != nil {
 		return nil, err
 	}
-	statuses, err := gh(ctx, dir, nil, "api", "--paginate", "repos/{owner}/{repo}/commits/"+sha+"/statuses?per_page=100", "--jq", ".[].context")
+	return strings.Fields(string(out)), nil
+}
+
+func (GitHub) CommitChecks(ctx context.Context, dir, sha string) ([]string, error) {
+	runs, err := gh(ctx, dir, nil, "api", "--paginate", "repos/{owner}/{repo}/commits/"+url.PathEscape(sha)+"/check-runs?per_page=100", "--jq", ".check_runs[].name")
+	if err != nil {
+		return nil, err
+	}
+	statuses, err := gh(ctx, dir, nil, "api", "--paginate", "repos/{owner}/{repo}/commits/"+url.PathEscape(sha)+"/statuses?per_page=100", "--jq", ".[].context")
 	if err != nil {
 		return nil, err
 	}

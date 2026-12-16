@@ -92,7 +92,7 @@ Then it requires `test` and `build` and not `update-go_modules-graph`, and a sec
 ## Tasks
 
 - [x] **TASK-1**: Add `gumbo setup`: read the repository's rules, writers and checks, plan the ruleset, and apply it with `--apply`. Covers: REQ-SET-001, REQ-SET-002, REQ-SET-003, REQ-SET-004, REQ-SET-005, REQ-SET-007, REQ-SET-008, REQ-SET-009, REQ-SET-010, REQ-SET-011
-- [ ] **TASK-2**: Take the required checks from pull requests, not the default branch (amendment 2026-12-15, issue #71). Covers: REQ-SET-006, REQ-SET-012
+- [x] **TASK-2**: Take the required checks from pull requests, not the default branch (amendment 2026-12-15, issue #71). Covers: REQ-SET-006, REQ-SET-012
 
 ## Amendment (2026-12-15)
 
