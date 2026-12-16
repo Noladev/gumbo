@@ -169,6 +169,10 @@ func Run(ctx context.Context, c Config) (_ *Result, err error) {
 	if err != nil {
 		return refuse("spec %s isn't committed at the base", c.SpecPath)
 	}
+	// The author runs the checks only through gumbo checks (REQ-ACK-004).
+	if _, err := exec.LookPath("gumbo"); err != nil {
+		return refuse("no gumbo executable on PATH: the author runs the checks through `gumbo` on PATH, as `gumbo checks --run --locked <SHA>`")
+	}
 	// The author's guards, before anything else runs (SPEC-gumbo-dispatch-guards).
 	var why string
 	if r.hooks, why = authorGuards(ctx, c, r); why != "" {
@@ -377,9 +381,11 @@ func attempt(ctx context.Context, c Config, r *Result, n int, spec string, check
 	// Author run (REQ-DSP-007, REQ-DSP-008).
 	before, berr := c.Author.Budget(ctx)
 	event(Event{Kind: EventAuthor, Record: rec.ID, Engine: c.Author.ID()})
+	// The author's one command runs the locked checks the way Gumbo does (REQ-ACK-002, REQ-ACK-003).
+	run := AuthorCommand(r.Hash, c.RealHome)
 	res, runErr := c.Author.Run(ctx, engine.Request{
-		Prompt: AuthorPrompt(c.SpecPath, spec, checks, u.prompt(), feedback), Dir: r.Worktree, Mode: engine.Edit,
-		AllowCommands: checks, Model: c.Model, Timeout: time.Duration(c.MaxMinutes) * time.Minute, Hooks: r.hooks, // every author run, CI rounds too
+		Prompt: AuthorPrompt(c.SpecPath, spec, checks, run, u.prompt(), feedback), Dir: r.Worktree, Mode: engine.Edit,
+		AllowCommands: []string{run}, Model: c.Model, Timeout: time.Duration(c.MaxMinutes) * time.Minute, Hooks: r.hooks, // every author run, CI rounds too
 	})
 	if after, aerr := c.Author.Budget(ctx); berr == nil && aerr == nil && (before != nil || after != nil) {
 		rec.Budget = &record.Budget{Before: entries(before), After: entries(after)}
@@ -482,15 +488,29 @@ func Hash(b []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// AuthorPrompt is what the author engine is asked to do.
-func AuthorPrompt(specPath, spec string, checks []string, task, feedback string) string {
+// AuthorCommand is the one command the author may run: the locked checks, run the way a
+// dispatch runs them, refused if the check list changed (REQ-ACK-002).
+func AuthorCommand(hash string, realHome bool) string {
+	cmd := "gumbo checks --run --locked " + hash
+	if realHome {
+		cmd += " --real-home"
+	}
+	return cmd
+}
+
+// AuthorPrompt is what the author engine is asked to do. run is the one command it may run, which
+// runs the checks; the check lines are listed for information (REQ-ACK-003).
+func AuthorPrompt(specPath, spec string, checks []string, run, task, feedback string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, `Build what this spec asks for, in this repository. You are in a git worktree made for this run.
 
 Rules:
 - Change code, tests and docs as the spec requires, and nothing it doesn't ask for.
-- These checks must pass when you finish. You may run exactly these commands, and no others:
-`)
+- The only command you may run is this one, and no other:
+    %s
+  It runs these checks, which must pass when you finish (listed for information; don't run them
+  one by one):
+`, run)
 	for _, c := range checks {
 		fmt.Fprintf(&b, "    %s\n", c)
 	}

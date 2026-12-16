@@ -73,7 +73,7 @@ Then both read as REQ-ACK-005 and REQ-ACK-006 give them, and the README test sti
 
 ## Tasks
 
-- [ ] **TASK-1**: Add `--locked` to `gumbo checks`, and allow the author only that command. Covers: REQ-ACK-001, REQ-ACK-002, REQ-ACK-003, REQ-ACK-004
+- [x] **TASK-1**: Add `--locked` to `gumbo checks`, and allow the author only that command. Covers: REQ-ACK-001, REQ-ACK-002, REQ-ACK-003, REQ-ACK-004
 - [ ] **TASK-2**: Update the README and its spec text. Covers: REQ-ACK-005, REQ-ACK-006
 
 ## Ruling
