@@ -115,9 +115,9 @@ type Forge interface {
 	// PullRequests returns the head commit of each of the most recently updated pull requests,
 	// open or closed, into the branch: at most limit of them, the most recently updated first.
 	PullRequests(ctx context.Context, dir, base string, limit int) ([]string, error)
-	// CommitChecks returns the name of every status check that reported on the commit, whatever
+	// CommitChecks returns every check run and commit status that reported on the commit, whatever
 	// its result.
-	CommitChecks(ctx context.Context, dir, sha string) ([]string, error)
+	CommitChecks(ctx context.Context, dir, sha string) ([]Reported, error)
 	// Rulesets returns the repository's own branch rulesets, with their rules.
 	Rulesets(ctx context.Context, dir string) ([]Ruleset, error)
 	// SaveRuleset creates the ruleset when its ID is 0, or replaces it, and returns its ID.
@@ -156,37 +156,89 @@ func (p Plan) Final() Ruleset {
 // the checks to require (REQ-SET-006).
 const PullRequestsLooked = 30
 
-// PullRequestChecks returns the status checks that reported on the head commit of the most
-// recently updated pull request into the branch that has any, among its PullRequestsLooked most
-// recently updated ones, or none. Checks come from a pull request, not the branch itself, because
-// a job that runs only on pushes to the branch never reports on a pull request, and requiring it
-// would block every merge (REQ-SET-006, REQ-SET-012).
-func PullRequestChecks(ctx context.Context, f Forge, dir, branch string) ([]string, error) {
+// ActionsApp is the slug of the GitHub Actions app, whose check runs are CI's.
+const ActionsApp = "github-actions"
+
+// Reported is one check that reported on a commit: a check run, with the slug of the app that
+// created it, or a commit status.
+type Reported struct {
+	Name   string
+	App    string // the app that created the check run; empty for a commit status
+	Status bool   // a commit status, which CI services post
+}
+
+// CI reports whether the check is CI's: a GitHub Actions check run or a commit status. Other apps'
+// check runs, such as a review bot's, don't always finish, so setup never requires them.
+func (r Reported) CI() bool { return r.Status || r.App == ActionsApp }
+
+// PullRequestChecks says which checks setup requires and which it leaves to a person.
+type PullRequestChecks struct {
+	Required []string   // CI's checks, sorted
+	Others   []Reported // other apps' check runs on the same head commit, sorted by name and app
+}
+
+// FindChecks reads the checks on the head commit of the most recently updated pull request into
+// the branch that has any of CI's checks, among its PullRequestsLooked most recently updated ones.
+// Checks come from a pull request, not the branch itself, because a job that runs only on pushes
+// to the branch never reports on a pull request, and requiring it would block every merge
+// (REQ-SET-006, REQ-SET-012). Other apps' check runs on that commit, or on the latest pull
+// request's when no CI check reported, are named but not required (REQ-SET-013).
+func FindChecks(ctx context.Context, f Forge, dir, branch string) (PullRequestChecks, error) {
+	var found PullRequestChecks
 	heads, err := f.PullRequests(ctx, dir, branch, PullRequestsLooked)
 	if err != nil {
-		return nil, fmt.Errorf("listing pull requests into %s: %w", branch, err)
+		return found, fmt.Errorf("listing pull requests into %s: %w", branch, err)
 	}
 	if len(heads) > PullRequestsLooked {
 		heads = heads[:PullRequestsLooked]
 	}
+	first := true
 	for _, sha := range heads {
 		if sha = strings.TrimSpace(sha); sha == "" {
 			continue
 		}
-		checks, err := f.CommitChecks(ctx, dir, sha)
+		reported, err := f.CommitChecks(ctx, dir, sha)
 		if err != nil {
-			return nil, fmt.Errorf("listing checks on commit %s: %w", sha, err)
+			return found, fmt.Errorf("listing checks on commit %s: %w", sha, err)
 		}
-		if checks = sortedUnique(checks); len(checks) > 0 {
-			return checks, nil
+		var ci []string
+		var others []Reported
+		for _, r := range reported {
+			r.Name = strings.TrimSpace(r.Name)
+			switch {
+			case r.Name == "":
+			case r.CI():
+				ci = append(ci, r.Name)
+			default:
+				others = append(others, r)
+			}
+		}
+		others = sortedReported(others)
+		if first {
+			found.Others = others
+			first = false
+		}
+		if ci = sortedUnique(ci); len(ci) > 0 {
+			return PullRequestChecks{Required: ci, Others: others}, nil
 		}
 	}
-	return nil, nil
+	return found, nil
+}
+
+func sortedReported(rs []Reported) []Reported {
+	out := slices.Clone(rs)
+	slices.SortFunc(out, func(a, b Reported) int {
+		if c := strings.Compare(a.Name, b.Name); c != 0 {
+			return c
+		}
+		return strings.Compare(a.App, b.App)
+	})
+	return slices.CompactFunc(out, func(a, b Reported) bool { return a.Name == b.Name && a.App == b.App })
 }
 
 // MakePlan plans the gumbo ruleset for a repository from its writers, the checks that reported
 // on a recent pull request into its default branch and its existing rulesets.
-func MakePlan(repo Repo, writers, checks []string, rulesets []Ruleset) Plan {
+func MakePlan(repo Repo, writers []string, found PullRequestChecks, rulesets []Ruleset) Plan {
 	var p Plan
 	if repo.Private && !repo.RulesetsOffered { // REQ-SET-010
 		p.NoRuleset = "no ruleset planned: " + repo.Name + " is private and its plan doesn't offer rulesets; " +
@@ -279,11 +331,11 @@ func MakePlan(repo Repo, writers, checks []string, rulesets []Ruleset) Plan {
 	}
 
 	// REQ-SET-006, REQ-SET-012
-	checks = sortedUnique(checks)
+	checks := sortedUnique(found.Required)
 	if len(checks) == 0 {
-		p.Notes = append(p.Notes, fmt.Sprintf("no status check reported on the head commit of any of the %d most recently updated "+
-			"pull requests into %s, so the ruleset requires none; checks can be required once CI has run on a pull request "+
-			"(run gumbo setup again then)", PullRequestsLooked, branch))
+		p.Notes = append(p.Notes, fmt.Sprintf("no GitHub Actions check run and no commit status reported on the head commit of "+
+			"any of the %d most recently updated pull requests into %s, so the ruleset requires no check; checks can be "+
+			"required once CI has run on a pull request (run gumbo setup again then)", PullRequestsLooked, branch))
 	} else {
 		if cur.Checks == nil {
 			add("require status checks to pass, with the branch up to date: "+strings.Join(checks, ", "), func(r *Ruleset) {
@@ -302,6 +354,12 @@ func MakePlan(repo Repo, writers, checks []string, rulesets []Ruleset) Plan {
 				}
 			}
 		}
+	}
+
+	// REQ-SET-013
+	for _, o := range sortedReported(found.Others) {
+		p.Notes = append(p.Notes, fmt.Sprintf("check %s, from the %s app, is not required: Gumbo requires only CI's checks "+
+			"(GitHub Actions check runs and commit statuses); a person can require it by hand", o.Name, o.App))
 	}
 
 	// Stricter rules in the repository's other rulesets stay, since setup never touches them.
@@ -344,13 +402,13 @@ func Run(ctx context.Context, c Config) (int, error) {
 	}
 	var plan Plan
 	if repo.Private && !repo.RulesetsOffered {
-		plan = MakePlan(repo, nil, nil, nil)
+		plan = MakePlan(repo, nil, PullRequestChecks{}, nil)
 	} else {
 		writers, err := c.Forge.Writers(ctx, c.Repo)
 		if err != nil {
 			return 0, fmt.Errorf("setup: listing people with write access: %w", err)
 		}
-		checks, err := PullRequestChecks(ctx, c.Forge, c.Repo, repo.DefaultBranch)
+		found, err := FindChecks(ctx, c.Forge, c.Repo, repo.DefaultBranch)
 		if err != nil {
 			return 0, fmt.Errorf("setup: %w", err)
 		}
@@ -358,7 +416,7 @@ func Run(ctx context.Context, c Config) (int, error) {
 		if err != nil {
 			return 0, fmt.Errorf("setup: reading rulesets: %w", err)
 		}
-		plan = MakePlan(repo, writers, checks, rulesets)
+		plan = MakePlan(repo, writers, found, rulesets)
 	}
 	settings, err := c.Forge.Settings(ctx, c.Repo)
 	if err != nil {

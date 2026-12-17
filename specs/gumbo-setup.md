@@ -101,7 +101,7 @@ Then it requires `test` and `ci/circleci`, not `CodeRabbit`, and names `CodeRabb
 ## Tasks
 
 - [x] **TASK-1**: Add `gumbo setup`: read the repository's rules, writers and checks, plan the ruleset, and apply it with `--apply`. Covers: REQ-SET-001, REQ-SET-002, REQ-SET-003, REQ-SET-004, REQ-SET-005, REQ-SET-007, REQ-SET-008, REQ-SET-009, REQ-SET-010, REQ-SET-011
-- [ ] **TASK-2**: Take the required checks from pull requests, not the default branch, and only from CI (amendments 2026-12-15 and 2026-12-17, issues #71 and #86). Covers: REQ-SET-006, REQ-SET-012, REQ-SET-013
+- [x] **TASK-2**: Take the required checks from pull requests, not the default branch, and only from CI (amendments 2026-12-15 and 2026-12-17, issues #71 and #86). Covers: REQ-SET-006, REQ-SET-012, REQ-SET-013
 
 ## Amendment (2026-12-15)
 
