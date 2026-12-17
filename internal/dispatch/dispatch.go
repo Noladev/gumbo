@@ -17,7 +17,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
@@ -588,12 +587,7 @@ func runCheckOutput(ctx context.Context, dir, line string, limit time.Duration) 
 func runShellTo(ctx context.Context, dir, line string, limit time.Duration, stderr io.Writer, env []string) (record.CheckResult, string) {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	var cmd *exec.Cmd
-	if runtime.GOOS == "windows" {
-		cmd = exec.CommandContext(ctx, "cmd", "/C", line)
-	} else {
-		cmd = exec.CommandContext(ctx, "sh", "-c", line)
-	}
+	cmd := shellCommand(ctx, line)
 	cmd.Dir = dir
 	cmd.Env = env
 	cmd.WaitDelay = 5 * time.Second
