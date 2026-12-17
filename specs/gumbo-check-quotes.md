@@ -63,7 +63,7 @@ Then the item on check lines with quotes is listed as done, with #42
 
 ## Tasks
 
-- [ ] **TASK-1**: Run Windows shell lines with the raw command line, and update the roadmap. Covers: REQ-QOT-001, REQ-QOT-002, REQ-QOT-003
+- [x] **TASK-1**: Run Windows shell lines with the raw command line, and update the roadmap. Covers: REQ-QOT-001, REQ-QOT-002, REQ-QOT-003
 
 ## Ruling
 
