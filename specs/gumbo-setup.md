@@ -39,13 +39,14 @@ for pull requests only, and Gumbo says that Scorecard counts it against the repo
 - **REQ-SET-003**: The planned ruleset, named `gumbo`, shall target the default branch and block its deletion and force pushes to it.
 - **REQ-SET-004**: The planned ruleset shall require a pull request before merging, dismiss approvals when new commits are pushed, and require review conversations to be resolved.
 - **REQ-SET-005**: The planned ruleset shall require linear history.
-- **REQ-SET-006**: The planned ruleset shall require every status check that reported on the head commit of the most recently updated pull request into the default branch that has any status check, among its 30 most recently updated open or closed ones, counting a check whatever its result, to pass, with the branch up to date.
+- **REQ-SET-006**: The planned ruleset shall require every check run created by the GitHub Actions app, and every commit status, that reported on the head commit of the most recently updated pull request into the default branch that has any such check, among its 30 most recently updated open or closed ones, counting a check whatever its result, to pass, with the branch up to date.
 - **REQ-SET-007**: Where the repository has two or more people with write access, the planned ruleset shall require one approval, and the approval of someone other than the last pusher.
 - **REQ-SET-008**: Where only one person has write access, the planned ruleset shall require one approval and let the repository admin role bypass it for pull requests only, and the plan shall say that Scorecard's Branch-Protection check counts the bypass against the repository.
 - **REQ-SET-009**: If the repository already has a rule stricter than the planned one, such as more required approvals, then `gumbo setup` shall keep the stricter rule and say so.
 - **REQ-SET-010**: If the repository is private and its plan doesn't offer rulesets, then `gumbo setup` shall plan no ruleset, say that branch rules need a paid plan or a public repository, and still exit 0.
 - **REQ-SET-011**: If the forge refuses a change during `--apply`, then `gumbo setup` shall name the change and the forge's reason, make no further changes, and exit 1.
-- **REQ-SET-012**: If no status check reported on the head commit of any of the 30 most recently updated pull requests into the default branch, then the plan shall require no check and say that checks can be required once CI has run on a pull request.
+- **REQ-SET-012**: If no check run created by the GitHub Actions app and no commit status reported on the head commit of any of the 30 most recently updated open or closed pull requests into the default branch, then the plan shall require no check and say that checks can be required once CI has run on a pull request.
+- **REQ-SET-013**: The plan shall name each check run created by another app on the head commit REQ-SET-006 reads, or, where REQ-SET-012 applies, on the latest of those pull requests, with the app, as not required, and say that a person can require it by hand.
 
 ## Scenarios
 
@@ -53,7 +54,7 @@ for pull requests only, and Gumbo says that Scorecard counts it against the repo
 
 Covers: REQ-SET-001, REQ-SET-002, REQ-SET-003, REQ-SET-004, REQ-SET-005, REQ-SET-006, REQ-SET-007
 
-Given a fake forge with a public repository, no rules, two writers, and a check named `test` on the head commit of a pull request into the default branch
+Given a fake forge with a public repository, no rules, two writers, and a GitHub Actions check run named `test` on the head commit of a pull request into the default branch
 When `gumbo setup` runs, and then `gumbo setup --apply`
 Then the first prints the planned ruleset and changes nothing, and the second creates a ruleset on the default branch with no deletion, no force push, a pull request, one approval by someone other than the last pusher, stale approvals dismissed, conversations resolved, linear history and `test` required
 
@@ -85,14 +86,22 @@ Then the first plans no ruleset, says branch rules need a paid plan or a public 
 
 Covers: REQ-SET-006
 
-Given a repository whose latest pull request into the default branch reported `test` and `build`, and whose default branch's latest commit also reported `update-go_modules-graph`, a job that runs only on pushes to the default branch
+Given a repository whose latest pull request into the default branch reported GitHub Actions check runs `test` and `build`, and whose default branch's latest commit also reported `update-go_modules-graph`, a job that runs only on pushes to the default branch
 When `gumbo setup` plans
 Then it requires `test` and `build` and not `update-go_modules-graph`, and a second `gumbo setup` after `--apply` plans no change to the required checks
+
+### SCN-006: Another app's check isn't required
+
+Covers: REQ-SET-006, REQ-SET-013
+
+Given a pull request into the default branch whose head commit has check runs `test` from the GitHub Actions app and `CodeRabbit` from the `coderabbitai` app, and a commit status `ci/circleci`
+When `gumbo setup` plans
+Then it requires `test` and `ci/circleci`, not `CodeRabbit`, and names `CodeRabbit` from `coderabbitai` as not required, which a person can require by hand
 
 ## Tasks
 
 - [x] **TASK-1**: Add `gumbo setup`: read the repository's rules, writers and checks, plan the ruleset, and apply it with `--apply`. Covers: REQ-SET-001, REQ-SET-002, REQ-SET-003, REQ-SET-004, REQ-SET-005, REQ-SET-007, REQ-SET-008, REQ-SET-009, REQ-SET-010, REQ-SET-011
-- [x] **TASK-2**: Take the required checks from pull requests, not the default branch (amendment 2026-12-15, issue #71). Covers: REQ-SET-006, REQ-SET-012
+- [ ] **TASK-2**: Take the required checks from pull requests, not the default branch, and only from CI (amendments 2026-12-15 and 2026-12-17, issues #71 and #86). Covers: REQ-SET-006, REQ-SET-012, REQ-SET-013
 
 ## Amendment (2026-12-15)
 
@@ -103,6 +112,17 @@ default branch only. Requiring it would block every pull request on a check that
 a second `gumbo setup` planned to do just that (issue #71). REQ-SET-006 and REQ-SET-012 now take
 the checks from a recent pull request's head commit, where CI runs the checks a pull request has
 to pass, and moved to TASK-2.
+
+## Amendment (2026-12-17)
+
+Running the amended `gumbo setup` on Gumbo's own repository found the next gap: the CodeRabbit app,
+an AI reviewer, posts a check run on every pull request, so setup planned to require it. A review
+app's check doesn't always finish: on 2026-12-16 CodeRabbit skipped one of Gumbo's pull requests
+with "No files to review", and it is rate-limited per account. Requiring it would block merges for
+reasons that have nothing to do with the code passing its tests. REQ-SET-006 and REQ-SET-012 now
+take only the checks CI reports, GitHub Actions' check runs and commit statuses (which other CI
+services post), and REQ-SET-013 names any other app's check in the plan so a person can choose to
+require it (issue #86). TASK-2 is open again for them.
 
 ## Sources
 
@@ -118,3 +138,9 @@ cross-family lagniappe review approves; Antigravity approved this text. The owne
 The amendment of 2026-12-15 was ruled by delegate the same day, under the same standing
 instruction, after the owner asked for it; Antigravity approved it after a first veto for SCN-001,
 which still put the check on the default branch.
+
+The amendment of 2026-12-17 was ruled by delegate the same day, under the same standing
+instruction, after the owner asked for it; Antigravity approved it, and its notes on wording are
+folded in. Two notes stay open: a third-party CI that reports through its own app's check runs is
+named as not required rather than required, and pinning each required check to its source app is
+left for later.
