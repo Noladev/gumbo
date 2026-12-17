@@ -14,12 +14,13 @@ import (
 type fakeForge struct {
 	repo    Repo
 	writers []string
-	// checks reported on the head commit of the one pull request into the default branch, unless
-	// pulls is set: then pulls are the pull requests' head commits, most recently updated first,
-	// and commits holds the checks that reported on each commit, pull request or not.
+	// checks are GitHub Actions check runs on the head commit of the one pull request into the
+	// default branch, unless pulls is set: then pulls are the pull requests' head commits, most
+	// recently updated first, and commits holds the checks that reported on each commit, pull
+	// request or not.
 	checks   []string
 	pulls    []string
-	commits  map[string][]string
+	commits  map[string][]Reported
 	looked   []string // commits whose checks were read, in order
 	rulesets []Ruleset
 	refuse   int // refuse the nth save (1-based); 0 refuses none
@@ -48,12 +49,21 @@ func (f *fakeForge) PullRequests(_ context.Context, _, base string, limit int) (
 	}
 	return heads[:min(limit, len(heads))], nil
 }
-func (f *fakeForge) CommitChecks(_ context.Context, _, sha string) ([]string, error) {
+func (f *fakeForge) CommitChecks(_ context.Context, _, sha string) ([]Reported, error) {
 	f.looked = append(f.looked, sha)
 	if f.pulls == nil && sha == "pr-head" {
-		return f.checks, nil
+		return actions(f.checks...), nil
 	}
 	return f.commits[sha], nil
+}
+
+// actions returns GitHub Actions check runs with the names.
+func actions(names ...string) []Reported {
+	var out []Reported
+	for _, n := range names {
+		out = append(out, Reported{Name: n, App: ActionsApp})
+	}
+	return out
 }
 func (f *fakeForge) Rulesets(context.Context, string) ([]Ruleset, error) {
 	var out []Ruleset
@@ -281,7 +291,7 @@ func TestSetupWhatCantBeSetYet(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d:\n%s", code, out)
 	}
-	contains(t, out, "no status check reported on the head commit of any of the 30 most recently updated pull requests into main",
+	contains(t, out, "no GitHub Actions check run and no commit status reported on the head commit of any of the 30 most recently updated pull requests into main",
 		"checks can be required once CI has run on a pull request")
 	if strings.Contains(out, "status checks to pass") {
 		t.Errorf("required a check when none reported:\n%s", out)
@@ -297,7 +307,7 @@ func TestSetupWhatCantBeSetYet(t *testing.T) {
 		pulls = append(pulls, fmt.Sprintf("pr-%d", i))
 	}
 	quiet := &fakeForge{repo: publicRepo(), writers: []string{"ana", "ben"}, pulls: pulls,
-		commits: map[string][]string{"main-head": {"test"}, "pr-35": {"test"}}}
+		commits: map[string][]Reported{"main-head": actions("test"), "pr-35": actions("test")}}
 	out, _ = run(t, quiet, false)
 	contains(t, out, "checks can be required once CI has run on a pull request")
 	if strings.Contains(out, "status checks to pass") {
@@ -315,10 +325,10 @@ func TestSetupTakesChecksFromPullRequests(t *testing.T) {
 		// The most recently updated pull request has no check yet; the next one reported test
 		// (twice: a failed run and its rerun count alike) and build; an older one reported lint.
 		pulls: []string{"pr-3", "pr-2", "pr-1"},
-		commits: map[string][]string{
-			"pr-2":      {"test", "build", "test"},
-			"pr-1":      {"lint"},
-			"main-head": {"test", "build", "update-go_modules-graph"},
+		commits: map[string][]Reported{
+			"pr-2":      actions("test", "build", "test"),
+			"pr-1":      actions("lint"),
+			"main-head": actions("test", "build", "update-go_modules-graph"),
 		}}
 	out, code := run(t, f, false)
 	if code != 0 {
@@ -348,6 +358,92 @@ func TestSetupTakesChecksFromPullRequests(t *testing.T) {
 	contains(t, out, "already in place")
 	if strings.Contains(out, "require check") || strings.Contains(out, "status checks to pass") {
 		t.Errorf("a second setup planned a change to the required checks:\n%s", out)
+	}
+}
+
+// SPEC-gumbo-setup SCN-006.
+// covers REQ-SET-006, REQ-SET-013
+func TestSetupRequiresOnlyCIChecks(t *testing.T) {
+	coderabbit := Reported{Name: "CodeRabbit", App: "coderabbitai"}
+	f := &fakeForge{repo: publicRepo(), writers: []string{"ana", "ben"},
+		// The latest pull request has only the review app's check; the one before has CI's too.
+		pulls: []string{"pr-3", "pr-2", "pr-1"},
+		commits: map[string][]Reported{
+			"pr-3": {coderabbit},
+			"pr-2": append(actions("test"), coderabbit, Reported{Name: "ci/circleci", Status: true},
+				Reported{Name: "Sonar", App: "sonarcloud"}, coderabbit),
+			"pr-1": {{Name: "Old", App: "olderapp"}},
+		}}
+	out, code := run(t, f, false)
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	contains(t, out, "  - require status checks to pass, with the branch up to date: ci/circleci, test",
+		"note: check CodeRabbit, from the coderabbitai app, is not required",
+		"note: check Sonar, from the sonarcloud app, is not required",
+		"a person can require it by hand")
+	if strings.Count(out, "check CodeRabbit") != 1 {
+		t.Errorf("CodeRabbit named other than once:\n%s", out)
+	}
+	if strings.Contains(out, "Old") {
+		t.Errorf("named a check from a pull request setup didn't read:\n%s", out)
+	}
+	if !slices.Equal(f.looked, []string{"pr-3", "pr-2"}) {
+		t.Errorf("read checks on %v, want the heads up to the first with CI's checks", f.looked)
+	}
+
+	if _, code := run(t, f, true); code != 0 {
+		t.Fatalf("apply exited %d", code)
+	}
+	var got []string
+	for _, c := range f.gumbo(t).Checks.Contexts {
+		got = append(got, c.Context)
+	}
+	if !slices.Equal(got, []string{"ci/circleci", "test"}) {
+		t.Errorf("required %v, want ci/circleci and test, not CodeRabbit", got)
+	}
+}
+
+// Where no CI check reported on any recent pull request, other apps' checks on the latest one are
+// still named, and none is required.
+// covers REQ-SET-012, REQ-SET-013
+func TestSetupNamesOtherAppsWithoutCI(t *testing.T) {
+	f := &fakeForge{repo: publicRepo(), writers: []string{"ana", "ben"},
+		pulls: []string{"pr-2", "pr-1"},
+		commits: map[string][]Reported{
+			"pr-2": {{Name: "CodeRabbit", App: "coderabbitai"}},
+			"pr-1": {{Name: "Sonar", App: "sonarcloud"}},
+		}}
+	out, _ := run(t, f, false)
+	contains(t, out, "checks can be required once CI has run on a pull request",
+		"note: check CodeRabbit, from the coderabbitai app, is not required", "a person can require it by hand")
+	if strings.Contains(out, "status checks to pass") || strings.Contains(out, "Sonar") {
+		t.Errorf("required a check, or named one not on the latest pull request:\n%s", out)
+	}
+	if len(f.looked) != 2 {
+		t.Errorf("looked at %v, want both pull requests' heads", f.looked)
+	}
+}
+
+// The GitHub adapter reads each check run with its app, and each commit status.
+// covers REQ-SET-006, REQ-SET-013
+func TestDecodeReported(t *testing.T) {
+	runs, err := decodeReported([]byte(`{"name":"test","app":"github-actions"}
+{"name":"CodeRabbit","app":"coderabbitai"}
+`), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	statuses, err := decodeReported([]byte(`{"name":"ci/circleci"}`), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := append(runs, statuses...)
+	if len(all) != 3 || !all[0].CI() || all[1].CI() || all[1].App != "coderabbitai" || !all[2].CI() {
+		t.Errorf("decoded %+v", all)
+	}
+	if _, err := decodeReported([]byte("not json"), false); err == nil {
+		t.Error("decoded a check from text that isn't JSON")
 	}
 }
 

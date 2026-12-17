@@ -87,22 +87,43 @@ func (GitHub) PullRequests(ctx context.Context, dir, base string, limit int) ([]
 	return strings.Fields(string(out)), nil
 }
 
-func (GitHub) CommitChecks(ctx context.Context, dir, sha string) ([]string, error) {
-	runs, err := gh(ctx, dir, nil, "api", "--paginate", "repos/{owner}/{repo}/commits/"+url.PathEscape(sha)+"/check-runs?per_page=100", "--jq", ".check_runs[].name")
+func (GitHub) CommitChecks(ctx context.Context, dir, sha string) ([]Reported, error) {
+	runs, err := gh(ctx, dir, nil, "api", "--paginate", "repos/{owner}/{repo}/commits/"+url.PathEscape(sha)+"/check-runs?per_page=100",
+		"--jq", ".check_runs[] | {name: .name, app: (.app.slug // \"\")}")
 	if err != nil {
 		return nil, err
 	}
-	statuses, err := gh(ctx, dir, nil, "api", "--paginate", "repos/{owner}/{repo}/commits/"+url.PathEscape(sha)+"/statuses?per_page=100", "--jq", ".[].context")
+	statuses, err := gh(ctx, dir, nil, "api", "--paginate", "repos/{owner}/{repo}/commits/"+url.PathEscape(sha)+"/statuses?per_page=100",
+		"--jq", ".[] | {name: .context}")
 	if err != nil {
 		return nil, err
 	}
-	var names []string
-	for _, l := range strings.Split(string(runs)+"\n"+string(statuses), "\n") {
-		if l = strings.TrimSpace(l); l != "" {
-			names = append(names, l)
+	reported, err := decodeReported(runs, false)
+	if err != nil {
+		return nil, fmt.Errorf("check runs on %s: %w", sha, err)
+	}
+	more, err := decodeReported(statuses, true)
+	if err != nil {
+		return nil, fmt.Errorf("commit statuses on %s: %w", sha, err)
+	}
+	return append(reported, more...), nil
+}
+
+// decodeReported reads a stream of {"name", "app"} objects, one per check.
+func decodeReported(data []byte, status bool) ([]Reported, error) {
+	var out []Reported
+	dec := json.NewDecoder(bytes.NewReader(data))
+	for dec.More() {
+		var r struct {
+			Name string `json:"name"`
+			App  string `json:"app"`
 		}
+		if err := dec.Decode(&r); err != nil {
+			return nil, err
+		}
+		out = append(out, Reported{Name: r.Name, App: r.App, Status: status})
 	}
-	return sortedUnique(names), nil
+	return out, nil
 }
 
 func (GitHub) Rulesets(ctx context.Context, dir string) ([]Ruleset, error) {
