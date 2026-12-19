@@ -154,7 +154,11 @@ func TestGuardThatCantRunFailsSafe(t *testing.T) {
 
 // SPEC-gumbo-test-guard SCN-005. Covers REQ-TGD-010.
 func TestGuardListStaysVisibleToGit(t *testing.T) {
-	for name, existing := range map[string]string{"new": "", "old": "# Gumbo's working files: worktrees and run records.\n/*\n!/checks\n!/tasks"} {
+	for name, existing := range map[string]string{
+		"new":                       "",
+		"old":                       "# Gumbo's working files: worktrees and run records.\n/*\n!/checks\n!/tasks",
+		"exception before the rule": "!/guarded\n/*\n!/checks\n",
+	} {
 		dir := repo(t, passCheck+"\n")
 		gumbo := filepath.Join(dir, ".gumbo")
 		if existing != "" {
@@ -172,7 +176,7 @@ func TestGuardListStaysVisibleToGit(t *testing.T) {
 			t.Errorf("%s: run records aren't ignored", name)
 		}
 		b, _ := os.ReadFile(filepath.Join(gumbo, ".gitignore"))
-		if strings.Count(string(b), "!/guarded") != 1 {
+		if !strings.HasSuffix(string(b), "!/guarded\n") || strings.Count(string(b), "!/guarded") > 2 {
 			t.Errorf("%s: ignore file:\n%s", name, b)
 		}
 	}

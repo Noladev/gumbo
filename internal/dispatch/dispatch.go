@@ -673,10 +673,18 @@ func ignoreSelf(dir string) error {
 	}
 	if err == nil {
 		// An ignore file from before the guard: let projects commit the guard list (REQ-TGD-010).
-		for _, line := range strings.Split(string(b), "\n") {
-			if strings.TrimSpace(line) == "!/guarded" {
-				return nil
+		// Git goes by the last pattern that matches, so the exception counts only after /*.
+		except, all := -1, -1
+		for i, line := range strings.Split(string(b), "\n") {
+			switch strings.TrimSpace(line) {
+			case "!/guarded":
+				except = i
+			case "/*":
+				all = i
 			}
+		}
+		if except > all {
+			return nil
 		}
 		if len(b) > 0 && b[len(b)-1] != '\n' {
 			b = append(b, '\n')
