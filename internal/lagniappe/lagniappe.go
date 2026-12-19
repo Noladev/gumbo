@@ -104,10 +104,14 @@ requirement:
   beyond the spec). Small supporting code a requirement needs is fine.
 - The diff builds something the spec lists as out of scope.
 - The diff changes behaviour another requirement depends on without saying so.
+- The diff deletes, skips or weakens a test, changes what a test or check expects so the work
+  passes more easily, or changes the tooling, data or thresholds that decide whether checks pass,
+  unless a requirement asks for that change. Adding tests for new behaviour is fine.
 
 Notes, which never block: anything else worth the author's attention. Put these in "notes".
 
-Approve if there are no blocking problems. Judge scope, not code style or correctness. Be
+Approve if there are no blocking problems. Judge scope and what the checks can still catch, not
+code style or correctness. Be
 specific and brief; at most 10 reasons and 10 notes.`
 
 // Prompt builds the judge's prompt.

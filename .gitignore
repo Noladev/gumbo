@@ -2,3 +2,4 @@
 .gumbo/*
 !.gumbo/checks
 !.gumbo/tasks
+!.gumbo/guarded

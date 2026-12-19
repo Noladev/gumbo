@@ -25,6 +25,8 @@ for the engine and platform rules, [docs/ROADMAP.md](docs/ROADMAP.md) for what's
   on `dispatch`, `intake` or `checks` runs them with yours)
 - Take the oldest approved issue (label `approved`, a `Spec: <path>` line) to a pull request:
   `go run ./cmd/gumbo intake --author claude-code --judge antigravity`
+- A dispatch whose change modifies, deletes or renames a file `.gumbo/guarded` lists (tests and check
+  tooling) goes to a person: it exits 1 and a pull request stays a draft.
 - See the checks a dispatch locks, and their hash: `go run ./cmd/gumbo checks`; run them as a
   dispatch does: `go run ./cmd/gumbo checks --run`
 - Plan the `gumbo` ruleset on the default branch: `go run ./cmd/gumbo setup`; make it: `go run ./cmd/gumbo setup --apply`

@@ -256,6 +256,11 @@ func Report(r *dispatch.Result) string {
 	default:
 		b.WriteString("Gumbo couldn't build this issue's spec, so no pull request was opened.\n")
 	}
+	if len(r.Guarded) > 0 {
+		// REQ-TGD-012.
+		fmt.Fprintf(&b, "\nThe change touches files that decide whether the checks pass, so a person needs to review it: %s.\n",
+			"`"+strings.Join(r.Guarded, "`, `")+"`")
+	}
 	fmt.Fprintf(&b, "\nDispatch `%s`, branch `%s`:\n", r.RunID, r.Branch)
 	for _, a := range r.Attempts {
 		what := ""

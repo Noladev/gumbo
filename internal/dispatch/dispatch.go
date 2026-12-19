@@ -107,6 +107,9 @@ type Result struct {
 	hooks       []engine.Hook // the guards the author's runs get in their settings
 
 	events *events // events.jsonl in RunDir (SPEC-gumbo-feed)
+
+	Guarded    []string // files the change touches that decide whether checks pass (SPEC-gumbo-test-guard)
+	guardGlobs []string // the globs in .gumbo/guarded at the base
 }
 
 // Run performs a dispatch. An error means something broke in Gumbo or git, not that the
@@ -233,6 +236,12 @@ func Run(ctx context.Context, c Config) (_ *Result, err error) {
 		return nil, fmt.Errorf("creating the worktree: %w", err)
 	}
 	r.Hash = Hash(raw)
+	// The guarded files, as they are at the base (REQ-TGD-001, REQ-TGD-009).
+	if globs, ok := readGuard(ctx, c.Repo, r.Base); ok {
+		r.guardGlobs = globs
+	} else {
+		r.Notices = append(r.Notices, "no "+GuardFile+" at the base, so only files under .gumbo/ were guarded")
+	}
 	fmt.Fprintf(c.Log, "dispatch %s: branch %s in %s, %d checks locked (%s)\n", r.RunID, r.Branch, r.Worktree, len(checks), r.Hash[:12])
 
 	// Tasks (REQ-DTK-002 to REQ-DTK-005). Without any, the whole spec is one unit of work.
@@ -293,9 +302,14 @@ func Run(ctx context.Context, c Config) (_ *Result, err error) {
 	r.Code = NotReady
 	if last := r.Attempts[len(r.Attempts)-1]; last.Status == "approved" {
 		r.Code = Ready
+		// A change to what decides passing goes to a person (REQ-TGD-002 to REQ-TGD-004).
+		if !guardOK(ctx, r) {
+			r.Code = NotReady
+			fmt.Fprintf(c.Log, "the change touches guarded files, so a person needs to review it: %s\n", strings.Join(r.Guarded, ", "))
+		}
 	}
 	r.Evidence = filepath.Join(r.RunDir, "evidence.md")
-	if r.Code == Ready && c.PR {
+	if c.PR && (r.Code == Ready || len(r.Guarded) > 0) {
 		code, err := publish(ctx, c, r, string(spec), checks)
 		if err != nil {
 			return nil, err
@@ -653,11 +667,32 @@ func ignoreSelf(dir string) error {
 		return err
 	}
 	p := filepath.Join(dir, ".gitignore")
-	if _, err := os.Stat(p); err == nil {
-		return nil
+	b, err := os.ReadFile(p)
+	if err != nil && !os.IsNotExist(err) {
+		return nil // an ignore file that can't be read is left as it is
 	}
-	// Everything here but the checks list and tasks command, which projects commit.
-	return os.WriteFile(p, []byte("# Gumbo's working files: worktrees and run records.\n/*\n!/checks\n!/tasks\n"), 0o644)
+	if err == nil {
+		// An ignore file from before the guard: let projects commit the guard list (REQ-TGD-010).
+		// Git goes by the last pattern that matches, so the exception counts only after /*.
+		except, all := -1, -1
+		for i, line := range strings.Split(string(b), "\n") {
+			switch strings.TrimSpace(line) {
+			case "!/guarded":
+				except = i
+			case "/*":
+				all = i
+			}
+		}
+		if except > all {
+			return nil
+		}
+		if len(b) > 0 && b[len(b)-1] != '\n' {
+			b = append(b, '\n')
+		}
+		return os.WriteFile(p, append(b, "!/guarded\n"...), 0o644)
+	}
+	// Everything here but the checks list, tasks command and guard list, which projects commit.
+	return os.WriteFile(p, []byte("# Gumbo's working files: worktrees and run records.\n/*\n!/checks\n!/tasks\n!/guarded\n"), 0o644)
 }
 
 func writeRecord(dir string, rec *record.Record) error {
@@ -688,6 +723,10 @@ func Evidence(c Config, r *Result) string {
 	var b strings.Builder
 	state := "NOT READY"
 	switch {
+	case len(r.Guarded) > 0 && r.PR != "":
+		state = "NEEDS A PERSON, pull request stays a draft"
+	case len(r.Guarded) > 0:
+		state = "NEEDS A PERSON"
 	case r.PRReady:
 		state = "READY, pull request ready for review"
 	case r.Code == Ready && r.PR == "":
@@ -714,6 +753,13 @@ func Evidence(c Config, r *Result) string {
 	}
 	for _, n := range r.Notices {
 		fmt.Fprintf(&b, "- Note: %s\n", n)
+	}
+	if len(r.Guarded) > 0 {
+		// REQ-TGD-005.
+		fmt.Fprintf(&b, "\n## A person needs to review this change\n\nIt touches files that decide whether the checks pass (those `%s` lists, and anything under `.gumbo/`), so passing checks don't count as ready:\n\n", GuardFile)
+		for _, f := range r.Guarded {
+			fmt.Fprintf(&b, "- `%s`\n", f)
+		}
 	}
 	for _, a := range r.Attempts {
 		if a.CIRound > 0 {
