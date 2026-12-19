@@ -38,7 +38,7 @@ func editTest(dir string) error {
 	return os.WriteFile(filepath.Join(dir, "a_test.txt"), []byte("the answer is anything\n"), 0o644)
 }
 
-// SPEC-gumbo-guard SCN-001. Covers REQ-GRD-001, REQ-GRD-002, REQ-GRD-004, REQ-GRD-005.
+// SPEC-gumbo-test-guard SCN-001. Covers REQ-TGD-001, REQ-TGD-002, REQ-TGD-004, REQ-TGD-005.
 func TestGuardSendsATestEditToAPerson(t *testing.T) {
 	dir := guardRepo(t, "# what decides passing\n\n*_test.txt\n")
 	judge := &fake{id: "judge", verdict: approve}
@@ -61,7 +61,7 @@ func TestGuardSendsATestEditToAPerson(t *testing.T) {
 	}
 }
 
-// SPEC-gumbo-guard SCN-002. Covers REQ-GRD-002, REQ-GRD-003, REQ-GRD-009.
+// SPEC-gumbo-test-guard SCN-002. Covers REQ-TGD-002, REQ-TGD-003, REQ-TGD-009.
 func TestGuardWhatCountsAsTouching(t *testing.T) {
 	cases := map[string]struct {
 		guarded string
@@ -100,7 +100,7 @@ func TestGuardWhatCountsAsTouching(t *testing.T) {
 	}
 }
 
-// SPEC-gumbo-guard SCN-003. Covers REQ-GRD-006, REQ-GRD-007.
+// SPEC-gumbo-test-guard SCN-003. Covers REQ-TGD-006, REQ-TGD-007.
 func TestGuardKeepsThePullRequestADraft(t *testing.T) {
 	dir := guardRepo(t, "*_test.txt\n")
 	bare := withOrigin(t, dir)
@@ -139,10 +139,10 @@ func TestGuardKeepsThePullRequestADraft(t *testing.T) {
 	}
 }
 
-// SPEC-gumbo-guard SCN-004. Covers REQ-GRD-008.
+// SPEC-gumbo-test-guard SCN-004. Covers REQ-TGD-008.
 func TestGuardThatCantRunFailsSafe(t *testing.T) {
 	dir := guardRepo(t, "*_test.txt\n")
-	r := &Result{Code: Ready, RunID: "x", Worktree: dir, Base: strings.Repeat("0", 40), guards: []string{"*_test.txt"}}
+	r := &Result{Code: Ready, RunID: "x", Worktree: dir, Base: strings.Repeat("0", 40), guardGlobs: []string{"*_test.txt"}}
 	if guardOK(context.Background(), r) || len(r.Guarded) != 0 {
 		t.Fatalf("a base that can't be diffed passed the guard: %v", r.Guarded)
 	}
@@ -152,7 +152,7 @@ func TestGuardThatCantRunFailsSafe(t *testing.T) {
 	}
 }
 
-// SPEC-gumbo-guard SCN-005. Covers REQ-GRD-010.
+// SPEC-gumbo-test-guard SCN-005. Covers REQ-TGD-010.
 func TestGuardListStaysVisibleToGit(t *testing.T) {
 	for name, existing := range map[string]string{"new": "", "old": "# Gumbo's working files: worktrees and run records.\n/*\n!/checks\n!/tasks"} {
 		dir := repo(t, passCheck+"\n")

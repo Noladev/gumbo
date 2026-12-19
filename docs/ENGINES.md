@@ -154,6 +154,28 @@ answers don't mean what you'd guess:
 | `{}` | **Denies** the call, with an empty reason |
 | `{"decision":"allow"}` | Auto-approves, bypassing the user's permissions. Gumbo never sends it |
 
+**Re-probed on CLI 1.5.31 and Claude Code 2.1.337 (2026-12-14).** The table above no longer holds
+on 1.5.31; Antigravity's changelog changed hook meanings in 1.5.25, 1.5.27 and 1.5.30. Each row is
+one `agy -p` or `claude -p` run in a throwaway repository, running a command its settings allow:
+
+| Hook answer | Antigravity 1.5.31 | Claude Code 2.1.337 |
+|---|---|---|
+| deny | Blocked; the agent sees the reason. `agy` still exits 0 and `denied_actions` is empty, so only the reply says so | Blocked; listed in `permission_denials` |
+| `{"decision":"ask"}` (Gumbo's "no objection") | The allowed command runs | n/a |
+| `{}` | The allowed command runs (it denied on 1.5.24) | n/a |
+| Hook command missing | **Fails open: the command runs** | Fails open, unless the hook sets `"onFailure": "block"`, which blocks |
+
+Two more findings from the same probes:
+
+- **A dispatch passes Gumbo's guards itself.** Claude Code gets them in per-run settings with
+  `onFailure: block`; Antigravity CLI loads no hooks from per-run settings, so a dispatch with it as
+  the author requires the Gumbo plugin.
+- **A check can reach the person's GitHub credential on Windows despite its own home folder.** Git
+  for Windows sets its credential manager in the system git config, outside the home folder, so
+  `git credential fill` inside a check returned a github.com token. `GIT_CONFIG_NOSYSTEM=1` closes
+  that path, but any process running as the person can still ask the credential manager directly;
+  only OS-level isolation closes it.
+
 
 See the dated test notes in [firstroux's concept](https://github.com/Noladev/firstroux/blob/main/docs/CONCEPT.md)
 (section 6.4): `agy -p` runs headless from a script, returns schema-valid verdicts, enforces read-only

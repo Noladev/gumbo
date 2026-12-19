@@ -18,14 +18,17 @@ import (
 // fake is an engine whose runs call do, and which answers with a canned verdict.
 type fake struct {
 	id      string
+	version string // what Describe reports
 	do      func(n int, req engine.Request) error
 	verdict string
 	reqs    []engine.Request
 	ws      []engine.Window
 }
 
-func (f *fake) ID() string                           { return f.id }
-func (f *fake) Describe(context.Context) engine.Info { return engine.Info{ID: f.id} }
+func (f *fake) ID() string { return f.id }
+func (f *fake) Describe(context.Context) engine.Info {
+	return engine.Info{ID: f.id, Version: f.version}
+}
 func (f *fake) Budget(context.Context) ([]engine.Window, error) {
 	return f.ws, nil
 }
@@ -129,7 +132,7 @@ func TestDispatchApproved(t *testing.T) {
 		t.Fatalf("code %d, attempts %+v", r.Code, r.Attempts)
 	}
 	req := author.reqs[0]
-	if req.Mode != engine.Edit || req.Dir != r.Worktree || len(req.AllowCommands) != 1 || req.AllowCommands[0] != passCheck ||
+	if req.Mode != engine.Edit || req.Dir != r.Worktree || len(req.AllowCommands) != 1 || req.AllowCommands[0] != AuthorCommand(r.Hash, false) ||
 		!strings.Contains(req.Prompt, "# A spec in any format\nMake pass.txt.") || !strings.Contains(req.Prompt, "specs/a.md") ||
 		req.Timeout != 30*time.Minute {
 		t.Fatalf("author request: %+v", req)

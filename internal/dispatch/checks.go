@@ -19,9 +19,11 @@ const (
 
 // Checks prints the checks of the repository holding dir as the dispatcher reads them, with
 // their lock hash, and with run set runs them the way a dispatch does (SPEC-gumbo-checks).
-// It reads the working tree as it is. The int is the command's exit status; an error means
+// It reads the working tree as it is; realHome runs the checks with the person's own home folder
+// (SPEC-gumbo-check-env). With run, a locked hash other than "" must match the checks' hash, or no
+// check runs (REQ-ACK-001). The int is the command's exit status; an error means
 // the checks couldn't be read at all.
-func Checks(ctx context.Context, dir string, run bool, timeout time.Duration, w io.Writer) (int, error) {
+func Checks(ctx context.Context, dir string, run, realHome bool, locked string, timeout time.Duration, w io.Writer) (int, error) {
 	if timeout <= 0 {
 		timeout = 10 * time.Minute
 	}
@@ -46,6 +48,12 @@ func Checks(ctx context.Context, dir string, run bool, timeout time.Duration, w 
 		return NoChecks, nil
 	}
 
+	// REQ-ACK-001: the check list the run locked, or none.
+	if run && locked != "" && !strings.EqualFold(strings.TrimSpace(locked), Hash(raw)) {
+		fmt.Fprintf(w, "the check list changed: %s is locked at SHA-256 %s but is now %s; no check ran\n", ChecksFile, strings.TrimSpace(locked), Hash(raw))
+		return NoChecks, nil
+	}
+
 	// REQ-CHK-002.
 	fmt.Fprintf(w, "%s: %d commands, SHA-256 %s\n", ChecksFile, len(checks), Hash(raw))
 	if !run {
@@ -58,7 +66,7 @@ func Checks(ctx context.Context, dir string, run bool, timeout time.Duration, w 
 	// REQ-CHK-004 to REQ-CHK-006.
 	failed := 0
 	for _, line := range checks {
-		res, out := runCheck(ctx, repo, line, timeout)
+		res, out := runCheck(ctx, repo, line, timeout, realHome)
 		state := "ok  "
 		if res.ExitCode != 0 {
 			state = "FAIL"

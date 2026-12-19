@@ -51,6 +51,14 @@ type Subject struct {
 	Task  string `json:"task,omitempty"` // the spec's task, when built by task
 	// Excluded lists the files of a diff that were left out of a review.
 	Excluded []string `json:"excluded,omitempty"`
+	// Rulings lists the rulings files a judge was given beside the spec, in the order given.
+	Rulings []RulingsFile `json:"rulings,omitempty"`
+}
+
+// RulingsFile is one file of rulings made after the spec, and the SHA-256 of its contents.
+type RulingsFile struct {
+	Path   string `json:"path"`
+	SHA256 string `json:"sha256"`
 }
 
 type Budget struct {
@@ -80,7 +88,10 @@ type Result struct {
 
 // Checks is a run's receipt: what Gumbo itself ran after the agent finished.
 type Checks struct {
-	Hash    string        `json:"hash"` // SHA-256 of the check list locked at the start
+	Hash string `json:"hash"` // SHA-256 of the check list locked at the start
+	// Home says whether the checks ran with a home folder of their own ("separate") or with
+	// the person's ("own").
+	Home    string        `json:"home,omitempty"`
 	Results []CheckResult `json:"results"`
 }
 
@@ -151,6 +162,9 @@ func (r *Record) Validate() error {
 	if r.Checks != nil {
 		if !hashPattern.MatchString(r.Checks.Hash) {
 			add("checks.hash must be a lowercase hex SHA-256")
+		}
+		if h := r.Checks.Home; h != "" && h != "separate" && h != "own" {
+			add("checks.home %q is not separate or own", h)
 		}
 		for _, c := range r.Checks.Results {
 			if c.Command == "" {

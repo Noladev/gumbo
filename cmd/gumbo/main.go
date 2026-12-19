@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"flag"
@@ -15,19 +16,23 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Noladev/gumbo/internal/clean"
 	"github.com/Noladev/gumbo/internal/dispatch"
 	"github.com/Noladev/gumbo/internal/engine"
+	"github.com/Noladev/gumbo/internal/feed"
+	"github.com/Noladev/gumbo/internal/history"
 	"github.com/Noladev/gumbo/internal/hook"
 	"github.com/Noladev/gumbo/internal/intake"
 	"github.com/Noladev/gumbo/internal/lagniappe"
 	"github.com/Noladev/gumbo/internal/ledger"
 	"github.com/Noladev/gumbo/internal/pack"
 	"github.com/Noladev/gumbo/internal/record"
+	"github.com/Noladev/gumbo/internal/setup"
 )
 
 const version = "0.0.1"
 
-const usage = `gumbo: a software factory for small teams, on your subscriptions.
+const usage = `gumbo: a governed software micro-factory for solo builders and small teams, on your subscriptions.
 
 Usage:
   gumbo hook <guard> [--host claude-code|antigravity]   run a guardrail (reads the host's hook JSON on stdin)
@@ -36,13 +41,18 @@ Usage:
   gumbo record validate <file>...                     validate run records
   gumbo engines                                       which engines are installed and logged in
   gumbo lagniappe --engine ID --spec FILE [--diff FILE | --base REF] [--model M] [--min-remaining PCT]
-                  [--exclude GLOB]...
+                  [--exclude GLOB]... [--task NAME] [--rulings FILE]...
                                                       scope-judge a spec, or a change against it;
                                                       --exclude leaves matching files out of the diff
                                                       ('*.snap' in any folder, testdata/ and all under it);
+                                                      --task judges the change as building one task of the
+                                                      spec, by task ID or by heading ("Milestone 2");
+                                                      --rulings gives the judge rulings made after the spec,
+                                                      which win over it (a later file over an earlier one);
                                                       exit 0 approve, 1 veto,
-                                                      2 not started (budget below --min-remaining, or
-                                                      --exclude left nothing to judge),
+                                                      2 not started (budget below --min-remaining,
+                                                      --exclude left nothing to judge, no such task,
+                                                      or a rulings file can't be read),
                                                       3 no verdict (the judge errored, timed out, was
                                                       denied an action or didn't answer with a verdict)
   gumbo dispatch --spec FILE --author ID --judge ID [--base REF] [--max-minutes 30] [--min-remaining PCT]
@@ -52,14 +62,33 @@ Usage:
                                                       failures back to the author at most twice;
                                                       --ci-ignore names CI checks it doesn't wait for;
                                                       exit 0 ready, 1 not ready, 2 not started
-  gumbo checks [--run]                                print the commands in .gumbo/checks and their lock hash;
+  gumbo checks [--run [--locked SHA]]                 print the commands in .gumbo/checks and their lock hash;
                                                       --run runs them as a dispatch does, in the repo's top level;
+                                                      --locked runs none unless the list still has that hash;
                                                       exit 0 listed or all passed, 1 a check failed, 2 no checks
+                                                      or a changed list
   gumbo intake --author ID --judge ID [--label approved] [--limit 1] [--max-minutes 30]
                [--min-remaining PCT] [--ci-minutes 30] [--ci-ignore NAME,NAME] [--model M]
                                                       dispatch the oldest approved issue naming a spec, with --pr,
                                                       and report back on it; exit 0 ok, 1 an issue failed,
                                                       2 not started
+  gumbo clean [--apply]                               list the worktrees, local branches and pushed branches of
+                                                      dispatches whose pull request is merged or closed, and what
+                                                      is kept and why; --apply removes them (intake does this
+                                                      first); exit 0 ok, 1 an item couldn't be removed
+  gumbo setup [--apply]                               plan the gumbo ruleset on the default branch: no deletion
+                                                      or force push, a reviewed pull request, linear history,
+                                                      passing checks; and safe settings: merged branches deleted,
+                                                      no merge commits, read-only workflow tokens, Dependabot
+                                                      alerts and security updates, and on a public repository
+                                                      secret scanning, push protection and private reporting;
+                                                      --apply makes each change; never loosens a stricter rule
+                                                      or setting; exit 0 ok, 1 the forge refused a change
+  gumbo history [--json] [--out FILE]               a Markdown page of every dispatch pull request and its
+                                                      outcome, from the forge only; --out writes it to FILE;
+                                                      --json the dispatch feed of those pull requests instead
+  gumbo feed                                          a JSON feed of what each local dispatch did, step by step,
+                                                      from .gumbo/runs/ alone (schemas/dispatch-feed.v0.schema.json)
   gumbo statusline                                    Claude Code status line that records its allowance
   gumbo budget                                        remaining allowance per engine, pool and window
   gumbo ledger [--runs DIR] [--since 168h]            what runs cost, per engine and per spec
@@ -91,10 +120,30 @@ func main() {
 		if err == nil {
 			os.Exit(code)
 		}
+	case "clean":
+		var code int
+		code, err = runClean(os.Args[2:], os.Stdout)
+		if err == nil {
+			os.Exit(code)
+		}
+	case "setup":
+		var code int
+		code, err = runSetup(os.Args[2:], os.Stdout)
+		if err == nil {
+			os.Exit(code)
+		}
+	case "history":
+		err = runHistory(os.Args[2:], os.Stdout)
+	case "feed":
+		err = runFeed(os.Args[2:], os.Stdout)
 	case "statusline":
 		err = runStatusLine(os.Stdin, os.Stdout)
 	case "hook":
-		err = runHook(os.Args[2:], os.Stdin, os.Stdout)
+		var code int
+		code, err = runHook(os.Args[2:], os.Stdin, os.Stdout, os.Stderr)
+		if err == nil && code != 0 {
+			os.Exit(code)
+		}
 	case "pack":
 		err = runPack(os.Args[2:])
 	case "record":
@@ -124,43 +173,86 @@ func main() {
 	}
 }
 
-// runHook never blocks a tool call because Gumbo itself failed: on any internal error it
-// reports on stderr and exits 0 with no decision, so the host applies normal permissions.
-func runHook(args []string, in io.Reader, out io.Writer) error {
+// runHook runs a guard and returns the exit code for the host. An after-tool guard never
+// blocks because Gumbo itself failed: it reports on stderr and exits 0 with nothing to say.
+// A before-tool guard fails closed: if it can't read, parse or answer its input, it blocks
+// the call with a reason naming the error (see failClosed).
+func runHook(args []string, in io.Reader, out, errOut io.Writer) (int, error) {
 	if len(args) < 1 {
-		return fmt.Errorf("hook: name a guard (have: %v)", hook.Names())
+		return 0, fmt.Errorf("hook: name a guard (have: %v)", hook.Names())
 	}
 	name := args[0]
 	guard, ok := hook.Lookup(name)
 	if !ok {
-		return fmt.Errorf("hook: unknown guard %q (have: %v)", name, hook.Names())
+		return 0, fmt.Errorf("hook: unknown guard %q (have: %v)", name, hook.Names())
 	}
 	host, rest := splitHost(args[1:])
 	if guard.After == nil && len(rest) > 0 {
-		return fmt.Errorf("hook: guard %q takes no arguments, got %q", name, rest)
+		return 0, fmt.Errorf("hook: guard %q takes no arguments, got %q", name, rest)
+	}
+	fail := func(err error) (int, error) {
+		if guard.After != nil {
+			fmt.Fprintln(errOut, "gumbo hook (no decision made):", err)
+			return 0, nil
+		}
+		return failClosed(hook.Host(host), err, out, errOut), nil
 	}
 	data, err := io.ReadAll(in)
 	if err != nil {
-		return failOpen(err)
+		return fail(fmt.Errorf("reading the hook input: %w", err))
 	}
 	ev, err := hook.Parse(data, hook.Host(host))
 	if err != nil {
-		return failOpen(err)
+		return fail(err)
+	}
+	if host == "" {
+		host = string(ev.Host)
 	}
 	var d hook.Decision
 	if guard.After != nil {
-		report, err := guard.After(ev, rest, os.Stderr)
+		report, err := guard.After(ev, rest, errOut)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "gumbo hook (nothing reported):", err)
+			fmt.Fprintln(errOut, "gumbo hook (nothing reported):", err)
 		}
 		d.Report = report
-	} else {
-		d = guard.Check(ev)
+	} else if d, err = checkSafely(guard, ev); err != nil {
+		return fail(err)
 	}
-	if err := hook.Respond(out, ev, d); err != nil {
-		return failOpen(err)
+	var buf bytes.Buffer
+	if err := hook.Respond(&buf, ev, d); err != nil {
+		return fail(err)
 	}
-	return nil
+	if _, err := out.Write(buf.Bytes()); err != nil {
+		return fail(err)
+	}
+	return 0, nil
+}
+
+// checkSafely runs a before-tool guard, turning a panic into an error so the call is
+// blocked rather than let through by a crashed hook.
+func checkSafely(guard hook.Guard, ev *hook.Event) (d hook.Decision, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("guard %q crashed: %v", guard.Name, r)
+		}
+	}()
+	return guard.Check(ev), nil
+}
+
+// failClosed blocks a tool call a before-tool guard couldn't decide, in the host's dialect:
+// Antigravity gets a deny decision naming the error and exit 0 (a failing hook lets the call
+// through there); Claude Code, or a host Gumbo can't tell, gets the reason on stderr and
+// exit 2, which blocks the call.
+func failClosed(host hook.Host, err error, out, errOut io.Writer) int {
+	reason := "Gumbo: the guard couldn't decide, so it blocked this call: " + err.Error()
+	if host == hook.Antigravity {
+		ev := &hook.Event{Host: hook.Antigravity, Name: "PreToolUse"}
+		if rerr := hook.Respond(out, ev, hook.Decision{Deny: true, Reason: reason}); rerr == nil {
+			return 0
+		}
+	}
+	fmt.Fprintln(errOut, reason)
+	return 2
 }
 
 // splitHost pulls --host out of a guard's arguments (before any "--"), leaving the rest
@@ -181,11 +273,6 @@ func splitHost(args []string) (host string, rest []string) {
 		}
 	}
 	return host, rest
-}
-
-func failOpen(err error) error {
-	fmt.Fprintln(os.Stderr, "gumbo hook (no decision made):", err)
-	return nil
 }
 
 func runPack(args []string) error {
@@ -267,6 +354,19 @@ func runEngines() error {
 	return nil
 }
 
+// paths is a repeatable flag: each use adds one file, in the order given (REQ-RUL-003).
+type paths []string
+
+func (p *paths) String() string { return strings.Join(*p, ",") }
+
+func (p *paths) Set(v string) error {
+	if v == "" {
+		return fmt.Errorf("a path can't be empty")
+	}
+	*p = append(*p, v)
+	return nil
+}
+
 // globs is a repeatable flag: each use adds one glob (REQ-EXC-002).
 type globs []string
 
@@ -299,6 +399,9 @@ func runLagniappe(args []string, w io.Writer) (int, error) {
 	minRemaining := fs.Float64("min-remaining", 0, "don't start if any allowance window has less than this percentage left")
 	var exclude globs
 	fs.Var(&exclude, "exclude", "leave files matching this glob out of the judged diff (repeatable)")
+	taskName := fs.String("task", "", "the diff builds only this task of the spec: a task ID, or a heading's text or its start")
+	var rulingsPaths paths
+	fs.Var(&rulingsPaths, "rulings", "a file of rulings made after the spec, which win over it (repeatable; a later file wins over an earlier one)")
 	if err := fs.Parse(args); err != nil {
 		return 0, err
 	}
@@ -307,6 +410,10 @@ func runLagniappe(args []string, w io.Writer) (int, error) {
 	}
 	if len(exclude) > 0 && *diffPath == "" && *base == "" {
 		return 0, fmt.Errorf("lagniappe: --exclude needs a diff to filter; give --diff or --base")
+	}
+	if *taskName != "" && *diffPath == "" && *base == "" {
+		// A task narrows a judged change, not a spec review (REQ-LGT-005).
+		return 0, fmt.Errorf("lagniappe: --task needs a change to judge; give --diff or --base")
 	}
 	if *minRemaining < 0 || *minRemaining > 100 {
 		return 0, fmt.Errorf("lagniappe: --min-remaining must be between 0 and 100")
@@ -318,6 +425,25 @@ func runLagniappe(args []string, w io.Writer) (int, error) {
 	spec, err := os.ReadFile(*specPath)
 	if err != nil {
 		return 0, err
+	}
+	var rulings []lagniappe.Ruling
+	for _, p := range rulingsPaths {
+		text, err := os.ReadFile(p)
+		if err != nil {
+			// The judge isn't started (REQ-RUL-004).
+			fmt.Fprintf(w, "lagniappe: NOT STARTED: can't read rulings file %s: %v\n", filepath.ToSlash(p), err)
+			return 2, nil
+		}
+		rulings = append(rulings, lagniappe.Ruling{Path: filepath.ToSlash(p), Text: string(text)})
+	}
+	var task string
+	if *taskName != "" {
+		var ok bool
+		if task, ok = lagniappe.FindTask(string(spec), *taskName); !ok {
+			// The judge isn't started (REQ-LGT-003).
+			fmt.Fprintf(w, "lagniappe: NOT STARTED: %q wasn't found in %s, as a task ID or a heading\n", *taskName, filepath.ToSlash(*specPath))
+			return 2, nil
+		}
 	}
 	var diff []byte
 	switch {
@@ -345,8 +471,11 @@ func runLagniappe(args []string, w io.Writer) (int, error) {
 	out := lagniappe.Judge(ctx, eng, eng.Describe(ctx), lagniappe.Input{
 		SpecPath: filepath.ToSlash(*specPath), Spec: string(spec), Diff: string(diff),
 		Dir: dir, Model: *model, Timeout: *timeout, MinRemaining: *minRemaining,
-		Exclude: exclude,
+		Exclude: exclude, Task: task, Rulings: rulings,
 	})
+	if task != "" {
+		out.Record.Subject.Task = task // REQ-LGT-004
+	}
 
 	for _, n := range out.Notices {
 		fmt.Fprintln(w, "note:", n)
@@ -441,6 +570,85 @@ func runLedger(args []string, w io.Writer) error {
 	return nil
 }
 
+// runHistory prints, or writes with --out, the page of dispatch pull requests
+// (SPEC-gumbo-history), or with --json the dispatch feed of those pull requests (REQ-FED-010).
+// It asks the forge only; it never reads run records (REQ-HIS-010).
+func runHistory(args []string, w io.Writer) error {
+	fs := flag.NewFlagSet("history", flag.ContinueOnError)
+	out := fs.String("out", "", "write the page to this file and print only its path")
+	asJSON := fs.Bool("json", false, "print the dispatch feed of the pull requests in place of the page")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("history: unexpected argument %q", fs.Arg(0))
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	return history.Run(context.Background(), history.Config{Repo: dir, Forge: history.GitHub{}, Out: *out, JSON: *asJSON, W: w})
+}
+
+// runFeed prints the dispatch feed of the repository's run folders (SPEC-gumbo-feed). It reads
+// .gumbo/runs/ alone: it never asks the forge and changes no file (REQ-FED-008).
+func runFeed(args []string, w io.Writer) error {
+	fs := flag.NewFlagSet("feed", flag.ContinueOnError)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("feed: unexpected argument %q", fs.Arg(0))
+	}
+	top, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		return fmt.Errorf("feed: run it inside a git repository: %v", err)
+	}
+	repo := filepath.FromSlash(strings.TrimSpace(string(top)))
+	f, err := feed.Local(filepath.Join(repo, ".gumbo", "runs"))
+	if err != nil {
+		return err
+	}
+	return feed.Write(w, f)
+}
+
+// runSetup plans the gumbo ruleset and safe settings for the current repository, or with
+// --apply makes them (SPEC-gumbo-setup, SPEC-gumbo-setup-settings). Exit 0 planned or made, 1 the forge refused a change.
+func runSetup(args []string, w io.Writer) (int, error) {
+	fs := flag.NewFlagSet("setup", flag.ContinueOnError)
+	apply := fs.Bool("apply", false, "make the planned changes (without it, setup only prints them)")
+	if err := fs.Parse(args); err != nil {
+		return 0, err
+	}
+	if fs.NArg() > 0 {
+		return 0, fmt.Errorf("setup: unexpected argument %q", fs.Arg(0))
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		return 0, err
+	}
+	return setup.Run(context.Background(), setup.Config{Repo: dir, Forge: setup.GitHub{}, Apply: *apply, W: w})
+}
+
+// runClean lists, or with --apply removes, what merged and closed dispatches left behind
+// (SPEC-gumbo-clean). Exit 0 ok, 1 an item couldn't be removed.
+func runClean(args []string, w io.Writer) (int, error) {
+	fs := flag.NewFlagSet("clean", flag.ContinueOnError)
+	apply := fs.Bool("apply", false, "remove what's listed (without it, clean only lists)")
+	if err := fs.Parse(args); err != nil {
+		return 0, err
+	}
+	if fs.NArg() > 0 {
+		return 0, fmt.Errorf("clean: unexpected argument %q", fs.Arg(0))
+	}
+	top, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		return 0, fmt.Errorf("clean: run it inside a git repository: %v", err)
+	}
+	repo := filepath.FromSlash(strings.TrimSpace(string(top)))
+	return clean.Run(context.Background(), clean.Config{Repo: repo, Forge: clean.GitHub{}, Apply: *apply, W: w})
+}
+
 // runStatusLine is Claude Code's status line command (REQ-BUD-006). It always prints a line;
 // a failure to save goes to stderr, never into a broken status line.
 func runStatusLine(in io.Reader, out io.Writer) error {
@@ -461,6 +669,8 @@ func runStatusLine(in io.Reader, out io.Writer) error {
 func runChecks(args []string, w io.Writer) (int, error) {
 	fs := flag.NewFlagSet("checks", flag.ContinueOnError)
 	run := fs.Bool("run", false, "run every check in the repository's top level")
+	realHome := fs.Bool("real-home", false, "run the checks with your own home folder and environment, not a home folder of their own without credential variables")
+	locked := fs.String("locked", "", "with --run, the SHA-256 the check list must have; if it differs, no check runs and the exit status is 2")
 	if err := fs.Parse(args); err != nil {
 		return 0, err
 	}
@@ -471,7 +681,7 @@ func runChecks(args []string, w io.Writer) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	return dispatch.Checks(context.Background(), dir, *run, 0, w)
+	return dispatch.Checks(context.Background(), dir, *run, *realHome, *locked, 0, w)
 }
 
 // runDispatch builds one spec on a fresh branch and reports where the evidence is
@@ -488,6 +698,7 @@ func runDispatch(args []string, w io.Writer) (int, error) {
 	pr := fs.Bool("pr", false, "when ready, push the branch, open a draft pull request and wait for CI")
 	ciMinutes := fs.Int("ci-minutes", 30, "longest wait for CI after each push (with --pr)")
 	ciIgnore := fs.String("ci-ignore", "", "CI checks to neither wait for nor judge by: exact names, comma-separated (with --pr)")
+	realHome := fs.Bool("real-home", false, "run the checks with your own home folder and environment, not a home folder of their own without credential variables")
 	if err := fs.Parse(args); err != nil {
 		return 0, err
 	}
@@ -523,6 +734,7 @@ func runDispatch(args []string, w io.Writer) (int, error) {
 		Repo: repo, SpecPath: filepath.ToSlash(spec), Author: a, Judge: j, Base: *base,
 		MaxMinutes: *maxMinutes, MinRemaining: *minRemaining, Model: *model, Log: w,
 		PR: *pr, Forge: dispatch.GitHub{}, CIMinutes: *ciMinutes, CIIgnore: dispatch.ParseCIIgnore(*ciIgnore),
+		RealHome: *realHome,
 	})
 	if err != nil {
 		return 0, err
@@ -573,6 +785,7 @@ func intakeConfig(args []string, w io.Writer) (intake.Config, error) {
 	ciMinutes := fs.Int("ci-minutes", 30, "longest wait for CI after each push")
 	ciIgnore := fs.String("ci-ignore", "", "CI checks each dispatch neither waits for nor judges by: exact names, comma-separated")
 	model := fs.String("model", "", "author model (the engine's default otherwise)")
+	realHome := fs.Bool("real-home", false, "run the checks with your own home folder and environment, not a home folder of their own without credential variables")
 	if err := fs.Parse(args); err != nil {
 		return none, err
 	}
@@ -592,9 +805,11 @@ func intakeConfig(args []string, w io.Writer) (intake.Config, error) {
 	}
 	return intake.Config{
 		Label: *label, Limit: *limit, Tracker: intake.GitHub{}, Dispatch: dispatch.Run, Log: w,
+		Forge: clean.GitHub{}, // REQ-CLN-007
 		Template: dispatch.Config{
 			Author: a, Judge: j, MaxMinutes: *maxMinutes, MinRemaining: *minRemaining, Model: *model,
 			Forge: dispatch.GitHub{}, CIMinutes: *ciMinutes, CIIgnore: dispatch.ParseCIIgnore(*ciIgnore), Log: w, // REQ-CIG-004
+			RealHome: *realHome, // REQ-CEN-005
 		},
 	}, nil
 }

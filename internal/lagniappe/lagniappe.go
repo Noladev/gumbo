@@ -10,9 +10,13 @@ package lagniappe
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -34,7 +38,7 @@ type Input struct {
 	Spec     string // the spec's text
 	Diff     string // optional: judge this change against the spec
 	Task     string // optional: the diff builds only this task of the spec
-	Dir      string // the workspace the judge may read
+	Dir      string // the workspace being judged: the diff's changed files are read from it
 	Model    string
 	Timeout  time.Duration
 	// MinRemaining, when above 0, refuses to start if any allowance window the engine reports
@@ -42,6 +46,14 @@ type Input struct {
 	MinRemaining float64
 	// Exclude holds globs: files of the diff whose path matches one aren't judged (REQ-EXC-001).
 	Exclude []string
+	// Rulings are files of rulings made after the spec, in the order given (REQ-RUL-003).
+	Rulings []Ruling
+}
+
+// Ruling is one rulings file: its path, shown to the judge and recorded, and its text.
+type Ruling struct {
+	Path string
+	Text string
 }
 
 // Outcome is the judgement plus the run record that documents it.
@@ -111,6 +123,7 @@ func Prompt(in Input) string {
 		b.WriteString(diffRubric)
 	}
 	fmt.Fprintf(&b, "\n\n<spec path=%q>\n%s\n</spec>\n", in.SpecPath, strings.TrimSpace(in.Spec))
+	writeRulings(&b, in.Rulings)
 	if in.Task != "" {
 		fmt.Fprintf(&b, "\n<task>\n%s\n</task>\n", strings.TrimSpace(in.Task))
 		b.WriteString("\nThe diff builds only the task above, one slice of the spec. Judge it against that task: " +
@@ -118,9 +131,68 @@ func Prompt(in Input) string {
 	}
 	if in.Diff != "" {
 		fmt.Fprintf(&b, "\n<diff>\n%s\n</diff>\n", strings.TrimSpace(in.Diff))
+		writeFiles(&b, in.Dir, in.Diff)
+		b.WriteString("\nYou can't run commands. The spec, the diff and the files given above are what you have " +
+			"to judge with.\n")
 	}
 	b.WriteString("\nAnswer only with the JSON verdict.")
 	return b.String()
+}
+
+// writeRulings gives the judge each rulings file after the spec, in the order given, marked as
+// rulings made after the spec, with the rule that a ruling wins over the spec (REQ-RUL-001,
+// REQ-RUL-002, REQ-RUL-003) and a later file over an earlier one (REQ-RUL-006).
+func writeRulings(b *strings.Builder, rulings []Ruling) {
+	if len(rulings) == 0 {
+		return
+	}
+	for _, r := range rulings {
+		fmt.Fprintf(b, "\n<rulings path=%q>\n%s\n</rulings>\n", r.Path, strings.TrimSpace(r.Text))
+	}
+	b.WriteString("\nThe rulings above were made after the spec was written, on questions it left open or got wrong. " +
+		"Where a ruling and the spec disagree, the ruling wins, and a change a ruling allows is not scope creep.")
+	if len(rulings) > 1 {
+		b.WriteString(" Where two rulings files disagree, the later one wins.")
+	}
+	b.WriteString("\n")
+}
+
+// writeFiles puts the full text of each file the diff adds or changes, as it stands in dir,
+// under its new path, and names a binary file instead of including it (REQ-JCX-001,
+// REQ-JCX-002). The diff has already lost the files --exclude leaves out, so they are neither
+// included nor named (REQ-JCX-003). A deleted file has no new path: the diff shows it whole.
+func writeFiles(b *strings.Builder, dir, diff string) {
+	seen := map[string]bool{}
+	for _, s := range splitDiff(diff) {
+		if !s.file || s.new == "" || seen[s.new] {
+			continue
+		}
+		seen[s.new] = true
+		if binary(s.text) {
+			fmt.Fprintf(b, "\n<file path=%q binary=\"true\"/>\n", s.new)
+			continue
+		}
+		rel := filepath.FromSlash(s.new)
+		if !filepath.IsLocal(rel) {
+			continue // a path outside the workspace isn't read
+		}
+		data, err := os.ReadFile(filepath.Join(dir, rel))
+		if err != nil {
+			fmt.Fprintf(b, "\n<file path=%q unreadable=\"true\"/>\n", s.new)
+			continue
+		}
+		fmt.Fprintf(b, "\n<file path=%q>\n%s\n</file>\n", s.new, strings.TrimRight(string(data), "\r\n"))
+	}
+}
+
+// binary reports whether a file's section of a diff marks the file as binary.
+func binary(section string) bool {
+	for _, l := range strings.Split(section, "\n") {
+		if strings.HasPrefix(l, "Binary files ") || strings.HasPrefix(l, "GIT binary patch") {
+			return true
+		}
+	}
+	return false
 }
 
 type verdict struct {
@@ -167,6 +239,11 @@ func Judge(ctx context.Context, eng engine.Engine, info engine.Info, in Input) O
 		StartedAt: time.Now().UTC(),
 		Engine:    record.Engine{ID: eng.ID(), Version: info.Version, Model: in.Model},
 		Subject:   &record.Subject{Spec: in.SpecPath},
+	}
+	// Each rulings file's path and hash (REQ-RUL-005).
+	for _, r := range in.Rulings {
+		sum := sha256.Sum256([]byte(r.Text))
+		rec.Subject.Rulings = append(rec.Subject.Rulings, record.RulingsFile{Path: r.Path, SHA256: hex.EncodeToString(sum[:])})
 	}
 	var notices []string
 	// noVerdict ends a run the judge never judged: the cause is the summary, and the record

@@ -36,6 +36,7 @@ the ledger shall read dispatch folders, so a dispatch's cost shows up on both en
 - **REQ-LDP-004**: When Gumbo runs Claude Code headless, Gumbo shall still read the run's reply, structured output, model, turns and token counts.
 - **REQ-LDP-005**: Where a run reports a window more than once, Gumbo shall save the last report of that window.
 - **REQ-LDP-006**: When Gumbo saves allowance windows from a headless run, Gumbo shall keep the saved values of windows the run doesn't report.
+- **REQ-LDP-007**: When Gumbo reads a `rate_limit_event`, it shall take the windows from `rate_limit_info.unifiedWindows`, reading the `five_hour` and `seven_day` entries as the 5h and weekly windows, each with a used percentage of 100 times its `utilization` and a reset time of its `resetsAt` in Unix seconds, and ignoring every other entry.
 
 ## Scenarios
 
@@ -71,13 +72,31 @@ Given a saved snapshot with a five-hour and a weekly window, and a fake Claude C
 When Gumbo runs it
 Then the snapshot's weekly window is 31% used and its five-hour window is unchanged
 
+### SCN-005: The event as Claude Code sends it
+
+Covers: REQ-LDP-007
+
+Given no saved snapshot, and a fake Claude Code that streams this event (the shape Claude Code 2.1.337 sent; numbers made up):
+
+```json
+{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1738857600,"rateLimitType":"seven_day","unifiedWindows":{"seven_day":{"utilization":0.3,"resetsAt":1738857600,"status":"allowed"},"seven_day_overage_included":{"utilization":0.5,"resetsAt":1738857600,"status":"allowed"}}}}
+```
+
+When Gumbo runs it
+Then the snapshot's weekly window is 30% used and resets at 1738857600, and no other window is saved
+
 ## Tasks
 
-- [ ] **TASK-1**: Read run records in the runs directory's direct subfolders. Covers: REQ-LDP-001
-- [ ] **TASK-2**: Run Claude Code with streamed output, read its result from the stream, and save the allowance windows it reports. Covers: REQ-LDP-002, REQ-LDP-003, REQ-LDP-004, REQ-LDP-005, REQ-LDP-006
+- [x] **TASK-1**: Read run records in the runs directory's direct subfolders. Covers: REQ-LDP-001
+- [x] **TASK-2**: Run Claude Code with streamed output, read its result from the stream, and save the allowance windows it reports. Covers: REQ-LDP-002, REQ-LDP-003, REQ-LDP-004, REQ-LDP-005, REQ-LDP-006
+- [x] **TASK-3**: Read allowance windows from `rate_limit_info.unifiedWindows`, the shape Claude Code sends. Covers: REQ-LDP-007
 
 ## Ruling
 
 Ruled 2026-12-08 by delegate, under the owner's standing instruction to rule factory specs that a
 cross-family lagniappe review approves. Antigravity approved the first draft with notes, vetoed the
 clarified draft for bundling two rules in one requirement, and approved it once they were split.
+
+Amended 2026-12-14: REQ-LDP-007, SCN-005 and TASK-3 added. The first build read the allowance from
+`rate_limit_info.utilization`, a shape guessed because this spec gave no sample; Claude Code sends
+the windows under `unifiedWindows`, so a live run recorded nothing.

@@ -51,7 +51,7 @@ Then it names `logo.png` without its bytes, holds `app/main.go`'s text, and leav
 
 ## Tasks
 
-- [ ] **TASK-1**: Put the changed files' text in the judge's prompt with a diff, and say commands aren't available. Covers: REQ-JCX-001, REQ-JCX-002, REQ-JCX-003, REQ-JCX-004
+- [x] **TASK-1**: Put the changed files' text in the judge's prompt with a diff, and say commands aren't available. Covers: REQ-JCX-001, REQ-JCX-002, REQ-JCX-003, REQ-JCX-004
 
 ## Ruling
 

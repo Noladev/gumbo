@@ -19,6 +19,19 @@ import (
 //	                "seven_day": {"used_percentage": 41.2, "resets_at": 1738857600}}
 //
 // with resets_at in Unix seconds. `gumbo statusline` saves that, and Budget reads it back.
+//
+// Headless runs never draw the status line, but with `--output-format stream-json` Claude Code
+// reports each window as it changes (2.1.337, undocumented; the Agent SDK's SDKRateLimitEvent):
+//
+//	{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","rateLimitType":"seven_day",
+//	 "resetsAt":1738857600,"unifiedWindows":{
+//	   "seven_day":{"utilization":0.3,"resetsAt":1738857600,"status":"allowed"},
+//	   "seven_day_overage_included":{"utilization":0.5,"resetsAt":1738857600,"status":"allowed"}}}}
+//
+// with each window's utilization a fraction and resetsAt in Unix seconds. Gumbo reads the
+// five_hour and seven_day entries of unifiedWindows and ignores the rest (REQ-LDP-007). Run
+// saves those into the same snapshot (SPEC-gumbo-ledger-dispatch REQ-LDP-002), keeping
+// windows the run didn't report.
 
 // claudeWindows maps Claude Code's window names to Gumbo's, in display order.
 var claudeWindows = []struct{ key, name string }{{"five_hour", "5h"}, {"seven_day", "weekly"}}
@@ -39,6 +52,9 @@ type savedWindow struct {
 	Window   string    `json:"window"`
 	UsedPct  float64   `json:"usedPct"`
 	ResetsAt time.Time `json:"resetsAt"`
+	// SeenAt is when this window was reported, when that differs from the snapshot's SeenAt
+	// (a headless run saves only the windows it saw, and keeps the others).
+	SeenAt time.Time `json:"seenAt,omitzero"`
 }
 
 type claudeSnapshot struct {
@@ -74,23 +90,104 @@ func StatusLine(input []byte, now time.Time) (string, error) {
 	if in.Model != nil && in.Model.DisplayName != "" {
 		parts = append(parts, in.Model.DisplayName)
 	}
-	snap := claudeSnapshot{SeenAt: now.UTC()}
+	// Merge into the snapshot rather than replace it: an input without one of the windows
+	// mustn't erase a reading of that window that a headless run saved.
+	seen := map[string]savedWindow{}
 	for _, w := range claudeWindows {
 		rl := in.RateLimits[w.key]
 		if rl == nil || rl.UsedPercentage == nil {
 			continue
 		}
-		snap.Windows = append(snap.Windows, savedWindow{Window: w.name, UsedPct: *rl.UsedPercentage, ResetsAt: time.Unix(rl.ResetsAt, 0).UTC()})
+		seen[w.name] = savedWindow{Window: w.name, UsedPct: *rl.UsedPercentage, ResetsAt: time.Unix(rl.ResetsAt, 0).UTC(), SeenAt: now.UTC()}
 		parts = append(parts, fmt.Sprintf("%s %.0f%% used", w.name, *rl.UsedPercentage))
 	}
 	line := strings.Join(parts, " · ")
 	if line == "" {
 		line = "Claude Code"
 	}
-	if len(snap.Windows) == 0 {
-		return line, nil
+	return line, saveWindows(seen, now)
+}
+
+// parseRateLimitEvent reads the windows of one stream-json rate_limit_event from
+// rate_limit_info.unifiedWindows (REQ-LDP-007). It returns only the five_hour and seven_day
+// entries Gumbo recognises; an entry with a missing field, or a utilization that isn't a
+// fraction, is skipped, and any other entry is ignored.
+func parseRateLimitEvent(b []byte, seen time.Time) []savedWindow {
+	var ev struct {
+		Info *struct {
+			Windows map[string]json.RawMessage `json:"unifiedWindows"`
+		} `json:"rate_limit_info"`
 	}
-	return line, saveSnapshot(snap)
+	if json.Unmarshal(b, &ev) != nil || ev.Info == nil {
+		return nil
+	}
+	var ws []savedWindow
+	for _, w := range claudeWindows {
+		raw, ok := ev.Info.Windows[w.key]
+		if !ok {
+			continue
+		}
+		var e struct {
+			Utilization *float64 `json:"utilization"`
+			ResetsAt    *float64 `json:"resetsAt"`
+		}
+		if json.Unmarshal(raw, &e) != nil || e.Utilization == nil || e.ResetsAt == nil {
+			continue
+		}
+		u, at := *e.Utilization, *e.ResetsAt
+		if u < 0 || u > 1 || at <= 0 {
+			continue
+		}
+		ws = append(ws, savedWindow{Window: w.name, UsedPct: u * 100, ResetsAt: time.Unix(int64(at), 0).UTC(), SeenAt: seen.UTC()})
+	}
+	return ws
+}
+
+// saveWindows writes the windows a headless run or the status line reported into the snapshot, keeping the saved
+// values of windows it didn't report (REQ-LDP-006), and keeping a saved window that was seen
+// after the run's report of it: a long run can finish after the status line saved a newer
+// reading, and the older one would show more allowance than is left.
+func saveWindows(seen map[string]savedWindow, now time.Time) error {
+	if len(seen) == 0 {
+		return nil
+	}
+	old, err := readSnapshot()
+	if err != nil {
+		old = nil // an unreadable snapshot has nothing worth keeping
+	}
+	incoming := map[string]savedWindow{}
+	for name, w := range seen {
+		if w.SeenAt.IsZero() {
+			w.SeenAt = now.UTC()
+		}
+		incoming[name] = w
+	}
+	snap := claudeSnapshot{SeenAt: now.UTC()}
+	if old != nil {
+		for _, w := range old.Windows {
+			if w.SeenAt.IsZero() {
+				w.SeenAt = old.SeenAt
+			}
+			if s, ok := incoming[w.Window]; ok {
+				if !w.SeenAt.After(s.SeenAt) {
+					continue // the run's reading is as new or newer
+				}
+				delete(incoming, w.Window)
+			}
+			snap.Windows = append(snap.Windows, w)
+		}
+	}
+	for _, w := range claudeWindows {
+		if s, ok := incoming[w.name]; ok {
+			snap.Windows = append(snap.Windows, s)
+		}
+	}
+	order := map[string]int{}
+	for i, w := range claudeWindows {
+		order[w.name] = i
+	}
+	sort.SliceStable(snap.Windows, func(i, j int) bool { return order[snap.Windows[i].Window] < order[snap.Windows[j].Window] })
+	return saveSnapshot(snap)
 }
 
 func saveSnapshot(snap claudeSnapshot) error {
@@ -122,8 +219,8 @@ func saveSnapshot(snap claudeSnapshot) error {
 	return nil
 }
 
-// claudeBudget reads the saved snapshot: nil, nil when there is none.
-func claudeBudget(now time.Time) ([]Window, error) {
+// readSnapshot reads the saved snapshot: nil, nil when there is none.
+func readSnapshot() (*claudeSnapshot, error) {
 	path, err := snapshotPath()
 	if err != nil {
 		return nil, err
@@ -139,12 +236,25 @@ func claudeBudget(now time.Time) ([]Window, error) {
 	if err := json.Unmarshal(b, &snap); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
+	return &snap, nil
+}
+
+// claudeBudget reads the saved snapshot: nil, nil when there is none.
+func claudeBudget(now time.Time) ([]Window, error) {
+	snap, err := readSnapshot()
+	if snap == nil || err != nil {
+		return nil, err
+	}
 	ws := []Window{}
 	for _, s := range snap.Windows {
 		if !s.ResetsAt.After(now) {
 			continue // that window has reset since; its old reading means nothing now
 		}
-		ws = append(ws, Window{Pool: claudePool, Window: s.Window, RemainingPct: clamp(100 - s.UsedPct), ResetsAt: s.ResetsAt, AsOf: snap.SeenAt})
+		asOf := snap.SeenAt
+		if !s.SeenAt.IsZero() {
+			asOf = s.SeenAt
+		}
+		ws = append(ws, Window{Pool: claudePool, Window: s.Window, RemainingPct: clamp(100 - s.UsedPct), ResetsAt: s.ResetsAt, AsOf: asOf})
 	}
 	sort.SliceStable(ws, func(i, j int) bool { return ws[i].Window < ws[j].Window })
 	if len(ws) == 0 {

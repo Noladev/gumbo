@@ -205,7 +205,7 @@ func TestDiffPrompt(t *testing.T) {
 	}
 }
 
-// SPEC-gumbo-guard SCN-006. Covers REQ-GRD-011.
+// SPEC-gumbo-test-guard SCN-006. Covers REQ-TGD-011.
 func TestDiffRubricVetoesWeakenedChecks(t *testing.T) {
 	p := Prompt(Input{SpecPath: "s.md", Spec: "S", Diff: "+added"})
 	for _, want := range []string{"deletes, skips or weakens a test", "changes the tooling, data or thresholds that decide whether checks pass"} {

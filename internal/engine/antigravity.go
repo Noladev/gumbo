@@ -116,6 +116,10 @@ func parseAgy(out []byte) (*Result, error) {
 }
 
 func (a *Antigravity) Run(ctx context.Context, req Request) (*Result, error) {
+	if len(req.Hooks) > 0 {
+		// Probed on 1.5.31: hooks in --settings never run, so a run given some would go unguarded.
+		return nil, fmt.Errorf("Antigravity CLI loads no hooks from per-run settings; its guards must come from an installed plugin")
+	}
 	// A little longer than agy's own timeout, so agy reports it rather than being killed.
 	ctx, cancel := context.WithTimeout(ctx, timeout(req.Timeout)+time.Minute)
 	defer cancel()

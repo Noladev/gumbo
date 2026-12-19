@@ -17,7 +17,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
@@ -52,9 +51,11 @@ type Config struct {
 	MaxMinutes   int    // author time limit; 0 means 30
 	MinRemaining float64
 	CheckTimeout time.Duration // per check; 0 means 10 minutes
+	RealHome     bool          // run the checks with the person's own home folder (SPEC-gumbo-check-env)
 	JudgeTimeout time.Duration // 0 means 10 minutes
 	Model        string        // optional author model
 	Log          io.Writer     // progress for the person; may be nil
+	Gumbo        string        // the gumbo executable the author's guards run; "" means the running one
 
 	// Pull requests (SPEC-gumbo-dispatch-pr).
 	PR        bool
@@ -99,14 +100,21 @@ type Result struct {
 	PR       string // the pull request's URL
 	PRReady  bool   // marked ready for review
 	CI       []*CIWait
-	Guarded  []string // files the change touches that decide whether checks pass (SPEC-gumbo-guard)
 
-	guards []string // the globs in .gumbo/guarded at the base
+	// The before-tool guards active for the author, and where they came from (REQ-GRD-005).
+	Guards      []string
+	GuardSource string
+	hooks       []engine.Hook // the guards the author's runs get in their settings
+
+	events *events // events.jsonl in RunDir (SPEC-gumbo-feed)
+
+	Guarded    []string // files the change touches that decide whether checks pass (SPEC-gumbo-test-guard)
+	guardGlobs []string // the globs in .gumbo/guarded at the base
 }
 
 // Run performs a dispatch. An error means something broke in Gumbo or git, not that the
 // work failed; a refusal or failed attempts come back in Result.
-func Run(ctx context.Context, c Config) (*Result, error) {
+func Run(ctx context.Context, c Config) (_ *Result, err error) {
 	if c.MaxMinutes <= 0 {
 		c.MaxMinutes = 30
 	}
@@ -163,8 +171,16 @@ func Run(ctx context.Context, c Config) (*Result, error) {
 	if err != nil {
 		return refuse("spec %s isn't committed at the base", c.SpecPath)
 	}
+	// The author runs the checks only through gumbo checks (REQ-ACK-004).
+	if _, err := exec.LookPath("gumbo"); err != nil {
+		return refuse("no gumbo executable on PATH: the author runs the checks through `gumbo` on PATH, as `gumbo checks --run --locked <SHA>`")
+	}
+	// The author's guards, before anything else runs (SPEC-gumbo-dispatch-guards).
+	var why string
+	if r.hooks, why = authorGuards(ctx, c, r); why != "" {
+		return refuse("%s", why)
+	}
 	if c.PR {
-		var why string
 		if r.PRBase, why = prSetup(ctx, c); why != "" {
 			return refuse("%s", why)
 		}
@@ -202,13 +218,27 @@ func Run(ctx context.Context, c Config) (*Result, error) {
 	if err := os.MkdirAll(r.RunDir, 0o755); err != nil {
 		return nil, err
 	}
+	// Events from here on, ending with how the dispatch ended (REQ-FED-001). A refusal after this
+	// point removes the run folder, and with it any end to record.
+	r.events = newEvents(r.RunDir, r.RunID, c.Log)
+	r.events.emit(Event{Kind: EventStarted, Spec: filepath.ToSlash(c.SpecPath), Issue: c.Issue})
+	defer func() {
+		if r.RunDir == "" {
+			return
+		}
+		outcome := map[int]string{Ready: "ready", NotReady: "not ready"}[r.Code]
+		if err != nil {
+			outcome = "error"
+		}
+		r.events.emit(Event{Kind: EventEnded, Outcome: outcome})
+	}()
 	if _, err := git(ctx, c.Repo, "worktree", "add", "-b", r.Branch, r.Worktree, r.Base); err != nil {
 		return nil, fmt.Errorf("creating the worktree: %w", err)
 	}
 	r.Hash = Hash(raw)
-	// The guarded files, as they are at the base (REQ-GRD-001, REQ-GRD-009).
+	// The guarded files, as they are at the base (REQ-TGD-001, REQ-TGD-009).
 	if globs, ok := readGuard(ctx, c.Repo, r.Base); ok {
-		r.guards = globs
+		r.guardGlobs = globs
 	} else {
 		r.Notices = append(r.Notices, "no "+GuardFile+" at the base, so only files under .gumbo/ were guarded")
 	}
@@ -234,6 +264,11 @@ func Run(ctx context.Context, c Config) (*Result, error) {
 				removeRun(ctx, c.Repo, r)
 				return refuse("every task of %s is already done", c.SpecPath)
 			}
+			ids := make([]string, len(units))
+			for i, u := range units {
+				ids[i] = u.ID
+			}
+			r.events.emit(Event{Kind: EventTasks, Tasks: ids})
 			fmt.Fprintf(c.Log, "%d of %d tasks to build\n", len(units), len(list))
 		}
 	}
@@ -267,7 +302,7 @@ func Run(ctx context.Context, c Config) (*Result, error) {
 	r.Code = NotReady
 	if last := r.Attempts[len(r.Attempts)-1]; last.Status == "approved" {
 		r.Code = Ready
-		// A change to what decides passing goes to a person (REQ-GRD-002 to REQ-GRD-004).
+		// A change to what decides passing goes to a person (REQ-TGD-002 to REQ-TGD-004).
 		if !guardOK(ctx, r) {
 			r.Code = NotReady
 			fmt.Fprintf(c.Log, "the change touches guarded files, so a person needs to review it: %s\n", strings.Join(r.Guarded, ", "))
@@ -306,9 +341,10 @@ func saveRecords(dir string, a *Attempt) error {
 
 // unit is what one attempt builds: the whole spec (task nil) or one task, on top of base.
 type unit struct {
-	task *Task
-	base string // the commit the unit started from; the judge sees the change since it
-	cmd  string // the tasks command
+	task    *Task
+	base    string // the commit the unit started from; the judge sees the change since it
+	cmd     string // the tasks command
+	ciRound int    // the CI round this unit answers, or 0
 }
 
 func (u unit) label() string {
@@ -326,7 +362,7 @@ func (u unit) prompt() string {
 }
 
 func attempt(ctx context.Context, c Config, r *Result, n int, spec string, checks []string, feedback string, u unit) *Attempt {
-	a := &Attempt{N: n}
+	a := &Attempt{N: n, CIRound: u.ciRound}
 	rec := &record.Record{
 		Schema: record.Schema, ID: lagniappe.NewID(time.Now()), Primitive: "dispatch", Action: "author",
 		StartedAt: time.Now().UTC(),
@@ -337,6 +373,11 @@ func attempt(ctx context.Context, c Config, r *Result, n int, spec string, check
 		a.Task, rec.Subject.Task = u.task.ID, u.task.ID // REQ-DTK-012
 	}
 	a.Record = rec
+	// Each of this attempt's events carries its attempt, task and CI round (REQ-FED-001).
+	event := func(e Event) {
+		e.Attempt, e.Task, e.CIRound = n, a.Task, u.ciRound
+		r.events.emit(e)
+	}
 	finish := func(status, problem string) *Attempt {
 		a.Status, a.Problem = status, problem
 		rec.EndedAt = time.Now().UTC()
@@ -352,9 +393,12 @@ func attempt(ctx context.Context, c Config, r *Result, n int, spec string, check
 
 	// Author run (REQ-DSP-007, REQ-DSP-008).
 	before, berr := c.Author.Budget(ctx)
+	event(Event{Kind: EventAuthor, Record: rec.ID, Engine: c.Author.ID()})
+	// The author's one command runs the locked checks the way Gumbo does (REQ-ACK-002, REQ-ACK-003).
+	run := AuthorCommand(r.Hash, c.RealHome)
 	res, runErr := c.Author.Run(ctx, engine.Request{
-		Prompt: AuthorPrompt(c.SpecPath, spec, checks, u.prompt(), feedback), Dir: r.Worktree, Mode: engine.Edit,
-		AllowCommands: checks, Model: c.Model, Timeout: time.Duration(c.MaxMinutes) * time.Minute,
+		Prompt: AuthorPrompt(c.SpecPath, spec, checks, run, u.prompt(), feedback), Dir: r.Worktree, Mode: engine.Edit,
+		AllowCommands: []string{run}, Model: c.Model, Timeout: time.Duration(c.MaxMinutes) * time.Minute, Hooks: r.hooks, // every author run, CI rounds too
 	})
 	if after, aerr := c.Author.Budget(ctx); berr == nil && aerr == nil && (before != nil || after != nil) {
 		rec.Budget = &record.Budget{Before: entries(before), After: entries(after)}
@@ -373,19 +417,20 @@ func attempt(ctx context.Context, c Config, r *Result, n int, spec string, check
 	// Locked checks (REQ-DSP-009).
 	now, _ := os.ReadFile(filepath.Join(r.Worktree, filepath.FromSlash(ChecksFile)))
 	if Hash(now) != r.Hash {
-		rec.Checks = &record.Checks{Hash: r.Hash, Results: []record.CheckResult{}}
+		rec.Checks = &record.Checks{Hash: r.Hash, Home: homeName(c.RealHome), Results: []record.CheckResult{}}
 		return finish("invalid", ChecksFile+" changed during the run, so its results can't be trusted")
 	}
 
 	// Gumbo runs the checks itself (REQ-DSP-011).
 	allPass := true
-	for _, line := range checks {
-		res, out := runCheck(ctx, r.Worktree, line, c.CheckTimeout)
+	for i, line := range checks {
+		event(Event{Kind: EventCheck, Check: i + 1, Command: line})
+		res, out := runCheck(ctx, r.Worktree, line, c.CheckTimeout, c.RealHome)
 		a.Checks = append(a.Checks, res)
 		a.Outputs = append(a.Outputs, out)
 		allPass = allPass && res.ExitCode == 0
 	}
-	rec.Checks = &record.Checks{Hash: r.Hash, Results: a.Checks}
+	rec.Checks = &record.Checks{Hash: r.Hash, Home: homeName(c.RealHome), Results: a.Checks} // REQ-CEN-006
 
 	switch {
 	case runErr != nil:
@@ -413,6 +458,7 @@ func attempt(ctx context.Context, c Config, r *Result, n int, spec string, check
 	if len(bytes.TrimSpace(diff)) == 0 {
 		return finish("failed", "the author changed nothing")
 	}
+	event(Event{Kind: EventJudge, Engine: c.Judge.ID()})
 	out := lagniappe.Judge(ctx, c.Judge, c.Judge.Describe(ctx), lagniappe.Input{
 		SpecPath: filepath.ToSlash(c.SpecPath), Spec: spec, Task: u.prompt(), Diff: string(diff), Dir: r.Worktree, Timeout: c.JudgeTimeout,
 	})
@@ -420,6 +466,11 @@ func attempt(ctx context.Context, c Config, r *Result, n int, spec string, check
 	a.JudgeRec.Subject.Ref, a.JudgeRec.Subject.Task = r.Branch, a.Task
 	rec.Links = append(rec.Links, out.Record.ID)
 	rec.Verdict = out.Record.Verdict
+	decision := decisionNoVerdict
+	if out.Record.Verdict != nil {
+		decision = out.Record.Verdict.Decision
+	}
+	event(Event{Kind: EventVerdict, Record: out.Record.ID, Engine: c.Judge.ID(), Decision: decision})
 	if out.Approved {
 		return finish("approved", "")
 	}
@@ -450,15 +501,29 @@ func Hash(b []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// AuthorPrompt is what the author engine is asked to do.
-func AuthorPrompt(specPath, spec string, checks []string, task, feedback string) string {
+// AuthorCommand is the one command the author may run: the locked checks, run the way a
+// dispatch runs them, refused if the check list changed (REQ-ACK-002).
+func AuthorCommand(hash string, realHome bool) string {
+	cmd := "gumbo checks --run --locked " + hash
+	if realHome {
+		cmd += " --real-home"
+	}
+	return cmd
+}
+
+// AuthorPrompt is what the author engine is asked to do. run is the one command it may run, which
+// runs the checks; the check lines are listed for information (REQ-ACK-003).
+func AuthorPrompt(specPath, spec string, checks []string, run, task, feedback string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, `Build what this spec asks for, in this repository. You are in a git worktree made for this run.
 
 Rules:
 - Change code, tests and docs as the spec requires, and nothing it doesn't ask for.
-- These checks must pass when you finish. You may run exactly these commands, and no others:
-`)
+- The only command you may run is this one, and no other:
+    %s
+  It runs these checks, which must pass when you finish (listed for information; don't run them
+  one by one):
+`, run)
 	for _, c := range checks {
 		fmt.Fprintf(&b, "    %s\n", c)
 	}
@@ -513,30 +578,32 @@ func retryFeedback(a *Attempt) string {
 // output is a command's stdout and stderr, kept apart.
 type output struct{ stdout, stderr string }
 
-// runCheck runs one check line in the platform's shell, with stdout and stderr together.
-func runCheck(ctx context.Context, dir, line string, limit time.Duration) (record.CheckResult, string) {
-	return runShellTo(ctx, dir, line, limit, nil)
+// runCheck runs one check line in the platform's shell, with stdout and stderr together. Without
+// realHome the check gets a home folder of its own and no credential variables, and the folder is
+// removed when the check ends, however it ends (SPEC-gumbo-check-env).
+func runCheck(ctx context.Context, dir, line string, limit time.Duration, realHome bool) (record.CheckResult, string) {
+	env, cleanup, err := checkEnv(ctx, realHome)
+	if err != nil {
+		return record.CheckResult{Command: line, ExitCode: -1}, "[gumbo: couldn't make a home folder for the check: " + err.Error() + "]"
+	}
+	defer cleanup()
+	return runShellTo(ctx, dir, line, limit, nil, env)
 }
 
 // runCheckOutput runs a line like runCheck but keeps stdout apart from stderr.
 func runCheckOutput(ctx context.Context, dir, line string, limit time.Duration) (record.CheckResult, output) {
 	var stderr bytes.Buffer
-	res, out := runShellTo(ctx, dir, line, limit, &stderr)
+	res, out := runShellTo(ctx, dir, line, limit, &stderr, engine.CleanEnv(os.Environ()))
 	return res, output{stdout: out, stderr: stderr.String()}
 }
 
-// runShellTo runs line; with stderr nil, stderr joins stdout.
-func runShellTo(ctx context.Context, dir, line string, limit time.Duration, stderr io.Writer) (record.CheckResult, string) {
+// runShellTo runs line with env; with stderr nil, stderr joins stdout.
+func runShellTo(ctx context.Context, dir, line string, limit time.Duration, stderr io.Writer, env []string) (record.CheckResult, string) {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	var cmd *exec.Cmd
-	if runtime.GOOS == "windows" {
-		cmd = exec.CommandContext(ctx, "cmd", "/C", line)
-	} else {
-		cmd = exec.CommandContext(ctx, "sh", "-c", line)
-	}
+	cmd := shellCommand(ctx, line)
 	cmd.Dir = dir
-	cmd.Env = engine.CleanEnv(os.Environ())
+	cmd.Env = env
 	cmd.WaitDelay = 5 * time.Second
 	var buf bytes.Buffer
 	cmd.Stdout = &buf
@@ -605,7 +672,7 @@ func ignoreSelf(dir string) error {
 		return nil // an ignore file that can't be read is left as it is
 	}
 	if err == nil {
-		// An ignore file from before the guard: let projects commit the guard list (REQ-GRD-010).
+		// An ignore file from before the guard: let projects commit the guard list (REQ-TGD-010).
 		for _, line := range strings.Split(string(b), "\n") {
 			if strings.TrimSpace(line) == "!/guarded" {
 				return nil
@@ -668,6 +735,7 @@ func Evidence(c Config, r *Result) string {
 	}
 	fmt.Fprintf(&b, "- Spec: `%s`\n- Base: `%s`\n- Branch: `%s`\n- Worktree: `%s`\n", filepath.ToSlash(c.SpecPath), r.Base, r.Branch, filepath.ToSlash(wt))
 	fmt.Fprintf(&b, "- Author: %s; judge: %s\n- Checks locked: `%s` (SHA-256 `%s`)\n", c.Author.ID(), c.Judge.ID(), ChecksFile, r.Hash)
+	b.WriteString(guardsLine(r))
 	if r.PR != "" {
 		fmt.Fprintf(&b, "- Pull request: %s into `%s`\n", r.PR, r.PRBase)
 	}
@@ -679,7 +747,7 @@ func Evidence(c Config, r *Result) string {
 		fmt.Fprintf(&b, "- Note: %s\n", n)
 	}
 	if len(r.Guarded) > 0 {
-		// REQ-GRD-005.
+		// REQ-TGD-005.
 		fmt.Fprintf(&b, "\n## A person needs to review this change\n\nIt touches files that decide whether the checks pass (those `%s` lists, and anything under `.gumbo/`), so passing checks don't count as ready:\n\n", GuardFile)
 		for _, f := range r.Guarded {
 			fmt.Fprintf(&b, "- `%s`\n", f)

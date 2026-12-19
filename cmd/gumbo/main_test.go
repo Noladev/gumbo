@@ -3,13 +3,18 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/Noladev/gumbo/internal/engine"
@@ -302,27 +307,269 @@ func TestIntakeTakesCIIgnore(t *testing.T) {
 	}
 }
 
+// --real-home reaches every dispatch intake makes, and gumbo checks and gumbo dispatch take it.
+// Covers REQ-CEN-005.
+func TestRealHomeFlag(t *testing.T) {
+	getEngine = func(id string) (engine.Engine, error) { return &stub{id: id}, nil }
+	t.Cleanup(func() { getEngine = engine.Get })
+
+	var out bytes.Buffer
+	c, err := intakeConfig([]string{"--author", "claude-code", "--judge", "antigravity", "--real-home"}, &out)
+	if err != nil || !c.Template.RealHome {
+		t.Fatalf("with --real-home: %+v, err %v", c.Template.RealHome, err)
+	}
+	c, err = intakeConfig([]string{"--author", "claude-code", "--judge", "antigravity"}, &out)
+	if err != nil || c.Template.RealHome {
+		t.Fatalf("without --real-home: %+v, err %v", c.Template.RealHome, err)
+	}
+	if _, err := runChecks([]string{"--real-home"}, &out); err != nil {
+		t.Fatalf("checks --real-home: %v", err)
+	}
+	if _, err := runDispatch([]string{"--real-home"}, &out); err == nil || strings.Contains(err.Error(), "flag provided but not defined") {
+		t.Fatalf("dispatch --real-home: %v", err)
+	}
+}
+
 // SPEC-gumbo-check-hook SCN-004. Covers REQ-HKC-006.
 func TestHookPassesArgsAndNeverFails(t *testing.T) {
 	cwd := t.TempDir()
 	payload := `{"hook_event_name":"PostToolUse","tool_name":"Write","cwd":` + jsonString(cwd) +
 		`,"tool_input":{"file_path":` + jsonString(filepath.Join(cwd, "specs", "a.md")) + `}}`
 	var out bytes.Buffer
-	err := runHook([]string{"check-after-edit", "--host", "claude-code", "--paths", "specs", "--", "gumbo-no-such-command-x"}, strings.NewReader(payload), &out)
-	if err != nil || out.Len() != 0 {
-		t.Fatalf("err %v, out %q", err, out.String())
+	code, err := runHook([]string{"check-after-edit", "--host", "claude-code", "--paths", "specs", "--", "gumbo-no-such-command-x"}, strings.NewReader(payload), &out, io.Discard)
+	if err != nil || code != 0 || out.Len() != 0 {
+		t.Fatalf("err %v, code %d, out %q", err, code, out.String())
 	}
 	// A guard given bad arguments still answers, with nothing to report.
-	err = runHook([]string{"check-after-edit", "--host=claude-code"}, strings.NewReader(payload), &out)
-	if err != nil || out.Len() != 0 {
-		t.Fatalf("bad args: err %v, out %q", err, out.String())
+	code, err = runHook([]string{"check-after-edit", "--host=claude-code"}, strings.NewReader(payload), &out, io.Discard)
+	if err != nil || code != 0 || out.Len() != 0 {
+		t.Fatalf("bad args: err %v, code %d, out %q", err, code, out.String())
 	}
-	if err := runHook([]string{"no-verify", "--paths", "x"}, strings.NewReader(payload), &out); err == nil {
+	// An after-tool guard still fails open on input it can't parse.
+	code, err = runHook([]string{"check-after-edit", "--host=claude-code"}, strings.NewReader("{not json"), &out, io.Discard)
+	if err != nil || code != 0 || out.Len() != 0 {
+		t.Fatalf("bad input: err %v, code %d, out %q", err, code, out.String())
+	}
+	if _, err := runHook([]string{"no-verify", "--paths", "x"}, strings.NewReader(payload), &out, io.Discard); err == nil {
 		t.Fatal("no-verify accepted arguments")
+	}
+}
+
+// SPEC-gumbo-dispatch-guards SCN-003: a before-tool guard that can't decide blocks the call.
+// covers REQ-GRD-003
+func TestHookFailsClosed(t *testing.T) {
+	bad := "{not json"
+	var out, errOut bytes.Buffer
+	code, err := runHook([]string{"no-verify", "--host", "claude-code"}, strings.NewReader(bad), &out, &errOut)
+	if err != nil || code != 2 || out.Len() != 0 {
+		t.Fatalf("claude-code: code %d, err %v, out %q", code, err, out.String())
+	}
+	if !strings.Contains(errOut.String(), "invalid character") {
+		t.Fatalf("claude-code: stderr doesn't name the error: %q", errOut.String())
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code, err = runHook([]string{"no-verify", "--host", "antigravity"}, strings.NewReader(bad), &out, &errOut)
+	if err != nil || code != 0 {
+		t.Fatalf("antigravity: code %d, err %v", code, err)
+	}
+	var got struct{ Decision, Reason string }
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatalf("antigravity: output %q: %v", out.String(), err)
+	}
+	if got.Decision != "deny" || !strings.Contains(got.Reason, "invalid character") {
+		t.Fatalf("antigravity: %+v", got)
+	}
+
+	// A host Gumbo can't tell blocks too, and so does input it can't read.
+	out.Reset()
+	if code, _ := runHook([]string{"no-verify"}, strings.NewReader(`{"x":1}`), &out, io.Discard); code != 2 || out.Len() != 0 {
+		t.Fatalf("unknown host: code %d, out %q", code, out.String())
+	}
+	errOut.Reset()
+	if code, _ := runHook([]string{"no-verify", "--host", "claude-code"}, iotest.ErrReader(errors.New("pipe broke")), &out, &errOut); code != 2 || !strings.Contains(errOut.String(), "pipe broke") {
+		t.Fatalf("unreadable input: code %d, stderr %q", code, errOut.String())
+	}
+	// A deny it can't answer (outside PreToolUse) blocks as well.
+	skip := "--no-" + "verify"
+	payload := `{"hookEventName":"PostToolUse","toolCall":{"name":"run_command","args":{"CommandLine":"git commit ` + skip + `"}}}`
+	out.Reset()
+	if code, _ := runHook([]string{"no-verify", "--host", "antigravity"}, strings.NewReader(payload), &out, io.Discard); code != 0 || !strings.Contains(out.String(), `"deny"`) {
+		t.Fatalf("unanswerable: code %d, out %q", code, out.String())
+	}
+
+	// A guard with no objection still answers as before.
+	ok := `{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git status"}}`
+	out.Reset()
+	if code, err := runHook([]string{"no-verify", "--host", "claude-code"}, strings.NewReader(ok), &out, io.Discard); err != nil || code != 0 || out.Len() != 0 {
+		t.Fatalf("no objection: code %d, err %v, out %q", code, err, out.String())
 	}
 }
 
 func jsonString(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
+}
+
+// SPEC-gumbo-lagniappe-task SCN-001. Covers REQ-LGT-001, REQ-LGT-004.
+func TestLagniappeTaskByID(t *testing.T) {
+	dir := t.TempDir()
+	spec, diff, runs := filepath.Join(dir, "spec.md"), filepath.Join(dir, "change.diff"), filepath.Join(dir, "runs")
+	text := "# A spec\n\n## Tasks\n\n- [ ] **TASK-1**: Import the file. Covers: REQ-1\n- [ ] **TASK-2**: Export the file. Covers: REQ-2\n"
+	for file, body := range map[string]string{spec: text, diff: "+a line"} {
+		if err := os.WriteFile(file, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := approvingStub(t)
+	var out bytes.Buffer
+	code, err := runLagniappe([]string{"--engine", "antigravity", "--spec", spec, "--diff", diff, "--task", "TASK-1", "--runs", runs}, &out)
+	if err != nil || code != 0 {
+		t.Fatalf("code %d, err %v, output:\n%s", code, err, out.String())
+	}
+	line := "- [ ] **TASK-1**: Import the file. Covers: REQ-1"
+	if !strings.Contains(s.got.Prompt, "<task>\n"+line+"\n</task>") {
+		t.Fatalf("the prompt doesn't give TASK-1's line as the task:\n%s", s.got.Prompt)
+	}
+	if rec := lagniappeRecord(t, runs); rec.Subject.Task != line {
+		t.Fatalf("run record task %q, want %q", rec.Subject.Task, line)
+	}
+}
+
+// SPEC-gumbo-lagniappe-task SCN-002. Covers REQ-LGT-002.
+func TestLagniappeTaskByHeading(t *testing.T) {
+	dir := t.TempDir()
+	spec, diff := filepath.Join(dir, "spec.md"), filepath.Join(dir, "change.diff")
+	text := "# Plan\n\n### Milestone 1: Import\n\nRead CSV files.\n\n### Milestone 2: Export\n\nWrite JSON files.\n\n## Notes\n\nNothing more.\n"
+	for file, body := range map[string]string{spec: text, diff: "+a line"} {
+		if err := os.WriteFile(file, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := approvingStub(t)
+	var out bytes.Buffer
+	code, err := runLagniappe([]string{"--engine", "antigravity", "--spec", spec, "--diff", diff, "--task", "Milestone 2", "--runs", filepath.Join(dir, "runs")}, &out)
+	if err != nil || code != 0 {
+		t.Fatalf("code %d, err %v, output:\n%s", code, err, out.String())
+	}
+	if !strings.Contains(s.got.Prompt, "<task>\n### Milestone 2: Export\n\nWrite JSON files.\n</task>") {
+		t.Fatalf("the prompt doesn't give the Milestone 2 section as the task:\n%s", s.got.Prompt)
+	}
+	task := s.got.Prompt[strings.Index(s.got.Prompt, "<task>"):strings.Index(s.got.Prompt, "</task>")]
+	if strings.Contains(task, "Milestone 1") || strings.Contains(task, "Nothing more") {
+		t.Fatalf("the task holds more than the Milestone 2 section:\n%s", task)
+	}
+}
+
+// SPEC-gumbo-lagniappe-task SCN-003. Covers REQ-LGT-003, REQ-LGT-005.
+func TestLagniappeTaskNotFound(t *testing.T) {
+	dir := t.TempDir()
+	spec, diff, runs := filepath.Join(dir, "spec.md"), filepath.Join(dir, "change.diff"), filepath.Join(dir, "runs")
+	text := "# Plan\n\n### Milestone 1: Import\n\nRead CSV files.\n\n## Tasks\n\n- [ ] **TASK-1**: Import.\n"
+	for file, body := range map[string]string{spec: text, diff: "+a line"} {
+		if err := os.WriteFile(file, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := approvingStub(t)
+	var out bytes.Buffer
+	code, err := runLagniappe([]string{"--engine", "antigravity", "--spec", spec, "--diff", diff, "--task", "Milestone 9", "--runs", runs}, &out)
+	if err != nil || code != 2 || !strings.Contains(out.String(), `"Milestone 9" wasn't found`) {
+		t.Fatalf("code %d, err %v, output:\n%s", code, err, out.String())
+	}
+	if _, err := runLagniappe([]string{"--engine", "antigravity", "--spec", spec, "--task", "TASK-1", "--runs", runs}, &out); err == nil || !strings.Contains(err.Error(), "--task") {
+		t.Fatalf("--task without a diff wasn't a usage error: %v", err)
+	}
+	if s.ran {
+		t.Fatal("the judge ran")
+	}
+}
+
+// SPEC-gumbo-lagniappe-rulings SCN-001. Covers REQ-RUL-001, REQ-RUL-002, REQ-RUL-005.
+func TestLagniappeRulingsInPromptAndRecord(t *testing.T) {
+	dir := t.TempDir()
+	spec, diff, rulings, runs := filepath.Join(dir, "spec.md"), filepath.Join(dir, "change.diff"), filepath.Join(dir, "rulings.md"), filepath.Join(dir, "runs")
+	ruling := "The owner approved an export button.\n"
+	for file, body := range map[string]string{spec: "SPEC TEXT", diff: "+an export button", rulings: ruling} {
+		if err := os.WriteFile(file, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := approvingStub(t)
+	var out bytes.Buffer
+	code, err := runLagniappe([]string{"--engine", "antigravity", "--spec", spec, "--diff", diff, "--rulings", rulings, "--runs", runs}, &out)
+	if err != nil || code != 0 {
+		t.Fatalf("code %d, err %v, output:\n%s", code, err, out.String())
+	}
+	p := s.got.Prompt
+	block := "<rulings path=" + jsonString(filepath.ToSlash(rulings)) + ">\nThe owner approved an export button.\n</rulings>"
+	i, j := strings.Index(p, "</spec>"), strings.Index(p, block)
+	if i < 0 || j < i {
+		t.Fatalf("the rulings aren't after the spec:\n%s", p)
+	}
+	for _, want := range []string{"made after the spec", "Where a ruling and the spec disagree, the ruling wins", "a change a ruling allows is not scope creep"} {
+		if !strings.Contains(p, want) {
+			t.Fatalf("prompt lacks %q:\n%s", want, p)
+		}
+	}
+	if strings.Contains(p, "later one wins") {
+		t.Fatalf("one rulings file, yet the prompt orders files:\n%s", p)
+	}
+	rec := lagniappeRecord(t, runs)
+	sum := sha256Hex(ruling)
+	if len(rec.Subject.Rulings) != 1 || rec.Subject.Rulings[0].Path != filepath.ToSlash(rulings) || rec.Subject.Rulings[0].SHA256 != sum {
+		t.Fatalf("run record rulings %+v, want %s with %s", rec.Subject.Rulings, rulings, sum)
+	}
+
+	// Without --rulings, nothing about rulings.
+	if _, err := runLagniappe([]string{"--engine", "antigravity", "--spec", spec, "--diff", diff, "--runs", filepath.Join(dir, "runs2")}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(s.got.Prompt, "<rulings") || strings.Contains(s.got.Prompt, "the ruling wins") {
+		t.Fatalf("a prompt without --rulings mentions rulings:\n%s", s.got.Prompt)
+	}
+}
+
+// SPEC-gumbo-lagniappe-rulings SCN-002. Covers REQ-RUL-003, REQ-RUL-004, REQ-RUL-006.
+func TestLagniappeRulingsOrderAndMissing(t *testing.T) {
+	dir := t.TempDir()
+	spec, a, b, runs := filepath.Join(dir, "spec.md"), filepath.Join(dir, "a.md"), filepath.Join(dir, "b.md"), filepath.Join(dir, "runs")
+	for file, body := range map[string]string{spec: "a spec", a: "RULING A", b: "RULING B"} {
+		if err := os.WriteFile(file, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := approvingStub(t)
+	var out bytes.Buffer
+	code, err := runLagniappe([]string{"--engine", "antigravity", "--spec", spec, "--rulings", a, "--rulings", b, "--runs", runs}, &out)
+	if err != nil || code != 0 {
+		t.Fatalf("code %d, err %v, output:\n%s", code, err, out.String())
+	}
+	p := s.got.Prompt
+	if ia, ib := strings.Index(p, "RULING A"), strings.Index(p, "RULING B"); ia < 0 || ib < ia {
+		t.Fatalf("a.md isn't before b.md:\n%s", p)
+	}
+	if !strings.Contains(p, "Where two rulings files disagree, the later one wins") {
+		t.Fatalf("the prompt doesn't say the later file wins:\n%s", p)
+	}
+	if rec := lagniappeRecord(t, runs); len(rec.Subject.Rulings) != 2 || rec.Subject.Rulings[0].Path != filepath.ToSlash(a) || rec.Subject.Rulings[1].Path != filepath.ToSlash(b) {
+		t.Fatalf("run record rulings %+v", rec.Subject.Rulings)
+	}
+
+	s.ran = false
+	out.Reset()
+	missing := filepath.Join(dir, "missing.md")
+	code, err = runLagniappe([]string{"--engine", "antigravity", "--spec", spec, "--rulings", a, "--rulings", missing, "--runs", filepath.Join(dir, "runs2")}, &out)
+	if err != nil || code != 2 || !strings.Contains(out.String(), "missing.md") || !strings.Contains(out.String(), "NOT STARTED") {
+		t.Fatalf("code %d, err %v, output:\n%s", code, err, out.String())
+	}
+	if s.ran {
+		t.Fatal("the judge ran")
+	}
+}
+
+func sha256Hex(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
 }

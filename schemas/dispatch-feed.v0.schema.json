@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Noladev/gumbo/schemas/dispatch-feed.v0.schema.json",
+  "title": "Gumbo dispatch feed v0",
+  "description": "What each dispatch did, step by step, for views such as the kitchen. Made by gumbo feed from the local run folders, or by gumbo history --json from public pull requests alone. Every actor names the run record or CI job behind it. Holds no allowance, budget, token or turn numbers, no local paths and no output of the checks or engines, so any view of it is safe to show.",
+  "type": "object",
+  "required": ["schema", "source", "dispatches"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "gumbo.dispatch-feed/v0" },
+    "source": {
+      "enum": ["runs", "pull-requests"],
+      "description": "runs: built from the local run folders (gumbo feed). pull-requests: built from dispatch pull requests alone (gumbo history --json)."
+    },
+    "dispatches": {
+      "type": "array",
+      "description": "The dispatches in the order they started; in a feed built from pull requests, by pull request number.",
+      "items": { "$ref": "#/$defs/dispatch" }
+    }
+  },
+  "$defs": {
+    "dispatch": {
+      "type": "object",
+      "required": ["id", "spec", "outcome", "actors", "steps"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "pattern": "^[0-9a-z]{8,64}$", "description": "The dispatch's id, which names its run folder and branch." },
+        "spec": { "type": "string", "description": "The spec, relative to the repository, with forward slashes; empty when nothing shows it." },
+        "outcome": {
+          "enum": ["running", "ready", "not ready", "error", "open", "merged", "closed"],
+          "description": "From run folders: running until the dispatch ends, then ready, not ready, or error when Gumbo or git broke. From pull requests: open, merged or closed."
+        },
+        "issue": { "type": "integer", "minimum": 1, "description": "The issue the dispatch works." },
+        "pullRequest": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The pull request the dispatch opened.",
+          "properties": {
+            "number": { "type": "integer", "minimum": 1 },
+            "url": { "type": "string", "minLength": 1 }
+          }
+        },
+        "actors": { "type": "array", "items": { "$ref": "#/$defs/actor" } },
+        "steps": { "type": "array", "description": "What happened, in order.", "items": { "$ref": "#/$defs/step" } }
+      }
+    },
+    "actor": {
+      "type": "object",
+      "required": ["id", "kind"],
+      "additionalProperties": false,
+      "description": "The author or judge of an attempt (kind agent, named by the run record that holds it), or a CI job (kind check, named by the job's name).",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "description": "What steps call this actor: an agent's run record id, or ci: and the CI job's name." },
+        "kind": { "enum": ["agent", "check"] },
+        "role": { "enum": ["author", "judge"], "description": "An agent's role." },
+        "engine": { "type": "string", "minLength": 1, "description": "An agent's engine, such as claude-code." },
+        "record": { "type": "string", "pattern": "^[0-9a-z]{8,64}$", "description": "The id of the run record that holds the agent." },
+        "attempt": { "type": "integer", "minimum": 1, "description": "The attempt the agent took part in." },
+        "name": { "type": "string", "minLength": 1, "description": "A CI job's name." }
+      }
+    },
+    "step": {
+      "type": "object",
+      "required": ["kind"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "dispatch-started",
+            "tasks-listed",
+            "author-started",
+            "check-started",
+            "judge-started",
+            "verdict",
+            "pull-request-opened",
+            "ci-wait-started",
+            "ci-wait-ended",
+            "dispatch-ended"
+          ]
+        },
+        "at": { "type": "string", "format": "date-time", "description": "When it happened, in UTC; absent where it isn't known." },
+        "inferred": { "type": "boolean", "description": "true when the time was worked out from run records or evidence, not taken from an event." },
+        "actor": { "type": "string", "minLength": 1, "description": "The id of the actor that did it. A locked check's actor is its attempt's author." },
+        "attempt": { "type": "integer", "minimum": 1 },
+        "task": { "type": "string", "minLength": 1 },
+        "ciRound": { "type": "integer", "minimum": 1, "description": "The CI round the attempt answers." },
+        "push": { "type": "integer", "minimum": 1, "description": "On a CI wait: the push it waits after, counted from 1." },
+        "tasks": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "On tasks-listed: the tasks still to build, in order." },
+        "check": { "type": "integer", "minimum": 1, "description": "On check-started: which locked check, counted from 1." },
+        "command": { "type": "string", "minLength": 1, "description": "On check-started: the locked check's command." },
+        "exitCode": { "type": "integer", "description": "On check-started: the check's exit code, once it ended." },
+        "seconds": { "type": "number", "minimum": 0, "description": "On check-started: how long the check ran." },
+        "decision": { "enum": ["approve", "veto", "none"], "description": "On verdict: the judge's decision, or none when it gave no verdict." },
+        "reasons": { "type": "array", "items": { "type": "string" }, "description": "On verdict: the judge's reasons." },
+        "jobs": {
+          "type": "array",
+          "description": "On ci-wait-ended: each CI job's name and result.",
+          "items": {
+            "type": "object",
+            "required": ["name", "result", "actor"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "result": { "type": "string", "minLength": 1, "description": "Such as pass, fail, pending, skipping, cancel or ignored." },
+              "actor": { "type": "string", "minLength": 1, "description": "The id of the job's check actor." }
+            }
+          }
+        },
+        "outcome": {
+          "enum": ["passed", "failed", "no CI", "timed out", "ready", "not ready", "error"],
+          "description": "On ci-wait-ended: passed, failed, no CI or timed out. On dispatch-ended: ready, not ready or error."
+        }
+      }
+    }
+  }
+}

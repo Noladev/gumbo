@@ -290,7 +290,7 @@ func (f fakeEngine) Run(context.Context, engine.Request) (*engine.Result, error)
 	return nil, fmt.Errorf("not used")
 }
 
-// SPEC-gumbo-guard SCN-007. Covers REQ-GRD-012.
+// SPEC-gumbo-test-guard SCN-007. Covers REQ-TGD-012.
 func TestReportNamesGuardedFiles(t *testing.T) {
 	r := ready
 	r.Code, r.Guarded = dispatch.NotReady, []string{"a_test.txt", ".gumbo/extra"}

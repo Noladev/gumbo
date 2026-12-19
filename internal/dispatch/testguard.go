@@ -1,6 +1,6 @@
 package dispatch
 
-// The guard (SPEC-gumbo-guard). The lock on .gumbo/checks covers which commands run, not the
+// The guard (SPEC-gumbo-test-guard). The lock on .gumbo/checks covers which commands run, not the
 // tests and tooling they run, so an author could pass the checks by changing them. A dispatch
 // whose change touches a file the project lists in .gumbo/guarded goes to a person instead of
 // being called ready. The guard is a git diff and a glob match: no engine, no quota.
@@ -15,7 +15,7 @@ import (
 // GuardFile lists the files that decide whether a project's checks pass, one glob per line.
 const GuardFile = ".gumbo/guarded"
 
-// readGuard reads the guarded globs as they are at the base (REQ-GRD-001). ok is false when
+// readGuard reads the guarded globs as they are at the base (REQ-TGD-001). ok is false when
 // the file is missing there.
 func readGuard(ctx context.Context, repo, base string) (globs []string, ok bool) {
 	raw, err := git(ctx, repo, "show", base+":"+GuardFile)
@@ -27,7 +27,7 @@ func readGuard(ctx context.Context, repo, base string) (globs []string, ok bool)
 
 // Guarded lists the files the change from base to HEAD in dir touches that decide whether
 // checks pass: a file the base had, matching a glob, that the change modifies, deletes or
-// renames away (REQ-GRD-002), and any change under .gumbo/ (REQ-GRD-003). Globs match as
+// renames away (REQ-TGD-002), and any change under .gumbo/ (REQ-TGD-003). Globs match as
 // lagniappe's --exclude does.
 func Guarded(ctx context.Context, dir, base string, globs []string) ([]string, error) {
 	// Without rename detection a rename is a deletion and an addition, so a guarded file
@@ -57,10 +57,10 @@ func matchesGlob(globs []string, file string) bool {
 }
 
 // guardOK runs the guard on the branch's whole change and says whether the dispatch may be
-// called ready. Listed files go in r.Guarded (REQ-GRD-004, REQ-GRD-005); a guard that can't
-// run never lets a dispatch through (REQ-GRD-008).
+// called ready. Listed files go in r.Guarded (REQ-TGD-004, REQ-TGD-005); a guard that can't
+// run never lets a dispatch through (REQ-TGD-008).
 func guardOK(ctx context.Context, r *Result) bool {
-	files, err := Guarded(ctx, r.Worktree, r.Base, r.guards)
+	files, err := Guarded(ctx, r.Worktree, r.Base, r.guardGlobs)
 	if err != nil {
 		r.Notices = append(r.Notices, "the guard couldn't list the change's files, so the dispatch isn't ready: "+err.Error())
 		return false

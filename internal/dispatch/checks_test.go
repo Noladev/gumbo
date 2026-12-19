@@ -18,7 +18,7 @@ const failCheck = "git gumbo-no-such-command"
 func checksCmd(t *testing.T, dir string, run bool) (int, string) {
 	t.Helper()
 	var out bytes.Buffer
-	code, err := Checks(context.Background(), dir, run, 0, &out)
+	code, err := Checks(context.Background(), dir, run, false, "", 0, &out)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestChecksNone(t *testing.T) {
 			}
 		}
 	}
-	if _, err := Checks(context.Background(), filepath.Join(os.TempDir(), "gumbo-no-such-dir"), false, 0, &bytes.Buffer{}); err == nil {
+	if _, err := Checks(context.Background(), filepath.Join(os.TempDir(), "gumbo-no-such-dir"), false, false, "", 0, &bytes.Buffer{}); err == nil {
 		t.Fatal("a directory outside any repository was accepted")
 	}
 }

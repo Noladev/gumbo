@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Noladev/gumbo/schemas/dispatch-event.v0.schema.json",
+  "title": "Gumbo dispatch event v0",
+  "description": "One line of a dispatch's events.jsonl, appended by gumbo dispatch when something starts or ends. Holds no allowance, budget, token or turn numbers, no local paths and no output of the checks or engines: the run records and evidence hold what happened in detail.",
+  "type": "object",
+  "required": ["schema", "at", "dispatch", "kind"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "gumbo.dispatch-event/v0" },
+    "at": { "type": "string", "format": "date-time", "description": "When it happened, in UTC." },
+    "dispatch": { "type": "string", "pattern": "^[0-9a-z]{8,64}$", "description": "The dispatch's id, which names its run folder and branch." },
+    "kind": {
+      "enum": [
+        "dispatch-started",
+        "tasks-listed",
+        "author-started",
+        "check-started",
+        "judge-started",
+        "verdict",
+        "pull-request-opened",
+        "ci-wait-started",
+        "ci-wait-ended",
+        "dispatch-ended"
+      ]
+    },
+    "attempt": { "type": "integer", "minimum": 1, "description": "The attempt the event belongs to, counted across the whole dispatch." },
+    "task": { "type": "string", "minLength": 1, "description": "The spec's task the attempt builds, when building by task." },
+    "ciRound": { "type": "integer", "minimum": 1, "description": "The CI round the attempt answers." },
+    "push": { "type": "integer", "minimum": 1, "description": "On a CI wait: the push it waits after, counted from 1." },
+    "record": { "type": "string", "pattern": "^[0-9a-z]{8,64}$", "description": "The run record that holds the author (author-started) or the judge (verdict)." },
+    "engine": { "type": "string", "minLength": 1, "description": "The engine of the author or judge, such as claude-code." },
+    "spec": { "type": "string", "minLength": 1, "description": "On dispatch-started: the spec, relative to the repository, with forward slashes." },
+    "issue": { "type": "integer", "minimum": 1, "description": "On dispatch-started: the issue the dispatch works." },
+    "tasks": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "On tasks-listed: the IDs of the tasks still to build, in order." },
+    "check": { "type": "integer", "minimum": 1, "description": "On check-started: which locked check, counted from 1." },
+    "command": { "type": "string", "minLength": 1, "description": "On check-started: the locked check's command, as committed in .gumbo/checks." },
+    "decision": { "enum": ["approve", "veto", "none"], "description": "On verdict: the judge's decision, or none when it gave no verdict." },
+    "pullRequest": { "type": "string", "minLength": 1, "description": "On pull-request-opened: the pull request's URL." },
+    "outcome": {
+      "enum": ["passed", "failed", "no CI", "timed out", "ready", "not ready", "error"],
+      "description": "On ci-wait-ended: passed, failed, no CI or timed out. On dispatch-ended: ready, not ready, or error when Gumbo or git broke."
+    }
+  }
+}

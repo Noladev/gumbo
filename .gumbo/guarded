@@ -1,5 +1,5 @@
 # Files that decide whether this repo's checks pass. A dispatch whose change modifies, deletes or
-# renames one goes to a person instead of being called ready (SPEC-gumbo-guard). New files don't
+# renames one goes to a person instead of being called ready (SPEC-gumbo-test-guard). New files don't
 # count; files under .gumbo/ always do.
 *_test.go
 testdata/
