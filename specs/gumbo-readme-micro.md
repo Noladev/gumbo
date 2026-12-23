@@ -146,6 +146,9 @@ stores, proxies or pools anyone's credentials, and it never shares a subscriptio
 only from issues a person approved, each run is bounded in time and retries, and Gumbo never
 merges. If a vendor's terms don't allow something, Gumbo doesn't do it.
 
+How each vendor's terms apply, what Gumbo does to stay within them, and what it can't settle for
+you: [docs/TERMS.md](docs/TERMS.md).
+
 ## Try it
 
 You need Go 1.26, git, and the engines you use, each installed and logged in with your own account:

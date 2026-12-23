@@ -23,12 +23,12 @@ Windows. Other engines come later (see [ENGINES.md](ENGINES.md)).
 - **Done:** the honest README and runs page (#12, #16, #17, #18); the micro-factory positioning
   and what runs on your machine (#34, #38); checks with a home folder of their own and no
   credential variables (#35); check lines with quotes on Windows, run as `cmd /S /C "<line>"` so
-  `cmd.exe` reads them as typed (#42).
+  `cmd.exe` reads them as typed (#42); a page on how Gumbo stays within each vendor's terms
+  (#46).
 - **A dispatch's branches live until its pull request closes** (#40): `gumbo clean`, cleanup at
   the start of intake, and the factory's conventions written down.
 - **A recording and prebuilt binaries**, so trying Gumbo doesn't need Go installed (#44, #43).
-- **Contributor docs:** CONTRIBUTING and a code of conduct (#45), and a page on how Gumbo stays
-  within each vendor's subscription terms (#46).
+- **Contributor docs:** CONTRIBUTING and a code of conduct (#45).
 
 ## Next: verdicts you can trust
 
