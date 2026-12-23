@@ -142,7 +142,7 @@ Then the terms page is listed as done with #46, and the contributor docs item na
 
 ## Tasks
 
-- [ ] **TASK-1**: Add `docs/TERMS.md` and its test, link it from the README and its spec text, and update the roadmap. Covers: REQ-TRM-001, REQ-TRM-002, REQ-TRM-003, REQ-TRM-004
+- [x] **TASK-1**: Add `docs/TERMS.md` and its test, link it from the README and its spec text, and update the roadmap. Covers: REQ-TRM-001, REQ-TRM-002, REQ-TRM-003, REQ-TRM-004
 
 ## Ruling
 
